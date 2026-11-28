@@ -80,10 +80,14 @@ Pair the 8BitDo Ultimate 2 in XInput mode (its default on PC/Mac). Chrome suppor
 
 ## Graphics and performance
 
-- Detailed procedural rental kart:
-  - tube chassis, wrap-around bumper ring and bucket seat
-  - finned 4-stroke engine, muffler, chain and brake disc
-  - lathe-turned tyres and rims
+- Procedural rental kart, modelled from reference photos of modern rental karts:
+  - two-level tubular bumper cage and wedge front fairing with corner fins
+  - central spine carrying the number plate
+  - sculpted side pods with rear-wheel arches, aluminium floor plate
+  - bucket seat with harness, tall roll bar with headrest pad
+  - exposed red 4-stroke engine
+- Liveries per class: Stage 2 white / navy / red, Ultra Stage white / black / lime,
+  Super Twin blue / yellow (two seats, wide roll bar).
 - Driver: helmet with a tinted visor, and a two-bone arm rig that keeps the hands on the turning wheel.
 - First-person camera from the driver's eyes: the head leans with g-force, looks towards
   the apex and shakes over kerbs.

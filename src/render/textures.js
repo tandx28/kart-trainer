@@ -280,3 +280,53 @@ export function chevron() {
     return t;
   });
 }
+
+// Kart livery: white/base body with sweeping main-colour panels, stripe pinlines, accent
+// slashes and small sponsor-style blocks. Mapped by planar projection onto the bodywork.
+export function liveryTexture(lv) {
+  const key = 'livery:' + [lv.base, lv.main, lv.stripe, lv.accent].join(',');
+  return memo(key, () => {
+    const hex = (c) => '#' + c.toString(16).padStart(6, '0');
+    const [c, g] = canvas(1024, 512);
+    g.fillStyle = hex(lv.base); g.fillRect(0, 0, 1024, 512);
+    // Lower main-colour sweep.
+    g.fillStyle = hex(lv.main);
+    g.beginPath(); g.moveTo(0, 512); g.lineTo(0, 300); g.bezierCurveTo(300, 250, 600, 380, 1024, 220); g.lineTo(1024, 512); g.closePath(); g.fill();
+    // Upper angular panel.
+    g.beginPath(); g.moveTo(560, 0); g.lineTo(820, 0); g.lineTo(640, 200); g.lineTo(470, 200); g.closePath(); g.fill();
+    // Stripe pinlines following the sweep.
+    g.strokeStyle = hex(lv.stripe); g.lineWidth = 14;
+    g.beginPath(); g.moveTo(0, 278); g.bezierCurveTo(300, 228, 600, 358, 1024, 198); g.stroke();
+    g.lineWidth = 6;
+    g.beginPath(); g.moveTo(0, 250); g.bezierCurveTo(300, 200, 600, 330, 1024, 170); g.stroke();
+    // Accent slashes.
+    g.fillStyle = hex(lv.accent);
+    for (let k = 0; k < 4; k++) { const x = 120 + k * 34; g.beginPath(); g.moveTo(x, 470); g.lineTo(x + 18, 470); g.lineTo(x + 60, 380); g.lineTo(x + 42, 380); g.closePath(); g.fill(); }
+    g.beginPath(); g.moveTo(860, 40); g.lineTo(1000, 40); g.lineTo(940, 120); g.lineTo(800, 120); g.closePath(); g.fill();
+    // Sponsor-style blocks (generic text only).
+    g.font = 'bold italic 46px system-ui, sans-serif';
+    g.fillStyle = hex(lv.base); g.fillText('KART TRAINER', 520, 440);
+    g.fillStyle = hex(lv.main); g.font = 'bold 30px system-ui, sans-serif'; g.fillText('RENTAL · 4T', 90, 140);
+    // Fine grain so the clearcoat catches light.
+    const r = rng(3);
+    for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(0,0,0,${r() * 0.04})`; g.fillRect(r() * 1024, r() * 512, 2, 2); }
+    const t = toTexture(c, true, false);
+    t.anisotropy = 8;
+    return t;
+  });
+}
+
+// Diamond checker-plate aluminium for the kart floor.
+export function checkerPlate() {
+  return memo('checker-plate', () => {
+    const [c, g] = canvas(256);
+    g.fillStyle = '#9aa0a6'; g.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 32) for (let x = 0; x < 256; x += 32) {
+      const o = (y / 32) % 2 ? 16 : 0;
+      g.save(); g.translate(x + o + 8, y + 8); g.rotate(((x + y) / 32) % 2 ? 0.8 : -0.8);
+      g.fillStyle = '#c9ced3'; g.fillRect(-9, -2, 18, 4); g.restore();
+    }
+    const t = toTexture(c, true, true); t.repeat.set(4, 2);
+    return t;
+  });
+}
