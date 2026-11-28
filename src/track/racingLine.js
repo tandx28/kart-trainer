@@ -114,7 +114,7 @@ export function speedProfile(line, spec, opts = {}) {
     const dv = (v[j] * v[j] - v[i] * v[i]) / (2 * Math.max(1e-6, line.segLen[i]));
     braking[i] = dv < -3 ? 1 : 0;
   }
-  return { v, lapTime: t, braking, vTop };
+  return { v, lapTime: t, braking, vTop, decel: decel(vTop * 0.6, 0) };
 }
 
 // Classify speed into the circuit map's three zones.

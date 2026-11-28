@@ -45,7 +45,8 @@ export class Game {
     this.last = performance.now();
     this.lastRender = 0;
     this.fps = { frames: 0, t: 0, value: 0 };
-    this.aids = { line: true, markers: true, ghost: true };
+    this.aids = { ghost: true };
+    this.lineMode = this.settings.lineMode;
     this.screens = {};
     this._buildScreens();
     this._loadPreview(this.cfg.track);
@@ -141,6 +142,7 @@ export class Game {
       slider('Render scale', 0.5, 1, 0.05, () => st.renderScale, gfxUpd('renderScale')),
       cycler('Shadows', [true, false], () => st.shadows, gfxUpd('shadows'), (v) => (v ? 'On' : 'Off')),
       cycler('Motion blur', [true, false], () => st.motionBlur, gfxUpd('motionBlur'), (v) => (v ? 'On' : 'Off')),
+      cycler('Optimal line (practice)', ['dynamic', 'full', 'off'], () => st.lineMode, (v) => { st.lineMode = v; this.saveSettings(); }, (v) => ({ dynamic: 'Dynamic (brake assist)', full: 'Full lap', off: 'Off' }[v])),
       slider('Master volume', 0, 1, 0.05, () => st.master, upd('master')),
       slider('Engine volume', 0, 1, 0.05, () => st.engine, upd('engine')),
       slider('Effects volume', 0, 1, 0.05, () => st.sfx, upd('sfx')),
@@ -282,9 +284,8 @@ export class Game {
     this.gfx.setTrack(w);
     this.gfx.setNight(this.settings.night);
     this.gfx.buildOverlays(w, spec);
-    this.aids.line = c.mode !== 'race';
-    this.aids.markers = c.mode !== 'race';
-    this.gfx.setAids(this.aids);
+    this.lineMode = c.mode === 'race' ? 'off' : c.mode === 'tour' ? 'full' : this.settings.lineMode;
+    this._applyLine();
     this.hud.setMap(this.gfx.minimapPath());
     this.session = {
       mode: c.mode, spec, def, startT: 0, ended: false, endT: null, resultsShown: false,
@@ -472,6 +473,13 @@ export class Game {
     this.audio.update(menuView ? null : focus, w.karts.filter((k) => k !== focus), this.gfx.camera, this.state === 'paused' || menuView || (replaying && !this.replay.playing));
     if (this.state === 'playing' || this.state === 'results') this._updateHud(dt);
     if (replaying) this._updateReplayHud();
+    if (this.state === 'playing' && this.lineMode === 'dynamic' && this.player) {
+      this.gfx.updateDynamicLine(this.world, this.player, this.world.idealProfile(this.session.spec));
+    }
+  }
+
+  _applyLine() {
+    this.gfx.setAids({ line: this.lineMode === 'full', dynamic: this.lineMode === 'dynamic', markers: this.lineMode !== 'off' });
   }
 
   // ---------- TV cameras & replays ----------
@@ -487,7 +495,11 @@ export class Game {
   }
 
   startReplay(from) {
-    if (!this.recorder || this.recorder.frames.length < 30) return;
+    if (!this.recorder || this.recorder.frames.length < 30) {
+      const btn = [...this.screens.pause.el.querySelectorAll('button')].find((b) => b.textContent.startsWith('Replay'));
+      if (btn) { btn.textContent = 'Replay (nothing recorded yet)'; setTimeout(() => { btn.textContent = 'Replay'; }, 1500); }
+      return;
+    }
     this.menu.clear();
     this.replayFrom = from;
     this.replay = new ReplayPlayer(this.recorder, this.world.karts);
@@ -505,6 +517,7 @@ export class Game {
   }
 
   stopReplay() {
+    if (!this.replay) return;
     this.replay.restore();
     this._screen('replay-bar').classList.remove('active');
     this.replay = null;
@@ -551,13 +564,16 @@ export class Game {
     if (inp.pressed('camera')) {
       this.camMode = CAMS[(CAMS.indexOf(this.camMode) + 1) % CAMS.length];
       this.settings.camera = this.camMode; Store.saveSettings(this.settings);
+      this.hud.message({ chase: 'Chase camera', helmet: 'First person', bumper: 'Bumper camera', tv: 'TV camera' }[this.camMode], '', 1.2);
       this.gfx.camState.init = false;
     }
     if (inp.pressed('dayNight')) this._setNight(!this.settings.night);
     if (inp.pressed('toggleLine')) {
-      this.aids.line = !this.aids.line; this.aids.markers = this.aids.line;
-      this.gfx.setAids(this.aids);
-      this.hud.message(this.aids.line ? 'Racing line + markers on' : 'Racing line + markers off');
+      const order = ['dynamic', 'full', 'off'];
+      this.lineMode = order[(order.indexOf(this.lineMode) + 1) % order.length];
+      if (this.session.mode !== 'race' && this.session.mode !== 'tour') { this.settings.lineMode = this.lineMode; Store.saveSettings(this.settings); }
+      this._applyLine();
+      this.hud.message({ dynamic: 'Optimal line: dynamic (green go · yellow lift · red brake)', full: 'Optimal line: full lap, coloured by speed zone', off: 'Optimal line and markers off' }[this.lineMode], '', 2.4);
     }
     if (inp.pressed('toggleGhost') && this.ghost) {
       this.aids.ghost = !this.aids.ghost;
@@ -659,7 +675,7 @@ export class Game {
       }
     }
     // Tour: corner callouts ahead.
-    if (s.mode === 'tour' || this.aids.line) {
+    if (s.mode === 'tour' || this.lineMode !== 'off') {
       const sNow = p.state.proj.s, L = w.track.length;
       let callout = null;
       for (const c of w.track.corners) {
@@ -742,7 +758,7 @@ export class Game {
       speed, unit: units === 'mph' ? 'mph' : 'km/h', rpm: p.rpm, sectors,
       drs: w.drsEnabled ? (p.drsActive ? 'on' : s.drsAvail ? 'avail' : 'idle') : null,
       fps: this.settings.showFps ? `${this.fps.value} FPS` : '', timer,
-      aids: s.mode === 'race' ? '' : `${this.aids.line ? 'LB line ✓' : 'LB line ✗'}  ${this.ghost ? (this.aids.ghost ? 'RB ghost ✓' : 'RB ghost ✗') : ''}`,
+      aids: `LB line: ${{ dynamic: 'dynamic', full: 'full', off: 'off' }[this.lineMode]}${this.ghost ? (this.aids.ghost ? '  ·  RB ghost ✓' : '  ·  RB ghost ✗') : ''}`,
       board, damage,
     });
     this.hud.drawMap(this.ghost && !this.ghost.hidden ? [...w.karts, this.ghost] : w.karts, p);

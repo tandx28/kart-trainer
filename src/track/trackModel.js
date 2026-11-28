@@ -267,6 +267,20 @@ export class TrackModel {
       this.clearL[i] = Math.max(0.6, cl);
       this.clearR[i] = Math.max(0.6, cr);
     }
+    // On the inside of a corner the barrier must stay inside the turning radius, or the
+    // offset curve folds over itself (barriers criss-crossing the infield at hairpins).
+    const W = 14;
+    for (let i = 0; i < n; i++) {
+      let limL = Infinity, limR = Infinity;
+      for (let o = -W; o <= W; o++) {
+        const k = this.curv[(i + o + n) % n];
+        if (Math.abs(k) < 1e-3) continue;
+        const room = Math.max(0.6, 1 / Math.abs(k) - hw - 1.2);
+        if (k > 0) limR = Math.min(limR, room); else limL = Math.min(limL, room);
+      }
+      this.clearL[i] = Math.min(this.clearL[i], limL);
+      this.clearR[i] = Math.min(this.clearR[i], limR);
+    }
     // Smooth so barriers do not zig-zag.
     const sl = smoothClosed(this.clearL, 8), sr = smoothClosed(this.clearR, 8);
     for (let i = 0; i < n; i++) {

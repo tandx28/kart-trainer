@@ -157,6 +157,7 @@ export class GameRenderer {
   setTrack(world) {
     if (this.circuit) { this.scene.remove(this.circuit.group); disposeTree(this.circuit.group); }
     if (this.overlay) { this.scene.remove(this.overlay); disposeTree(this.overlay); }
+    if (this.dynLine) { this.scene.remove(this.dynLine); disposeTree(this.dynLine); this.dynLine = null; }
     this.world = world;
     const tr = world.track;
     this.circuit = buildCircuit(tr, { line: world.line, anisotropy: this.maxAniso, trackName: (tr.def.signName || tr.def.name.toUpperCase()), scenery: tr.def.scenery || {}, seed: tr.def.id.length });
@@ -286,9 +287,64 @@ export class GameRenderer {
     this.scene.add(g);
   }
 
-  setAids({ line = true, markers = true } = {}) {
+  setAids({ line = true, markers = true, dynamic = false } = {}) {
     if (this.lineMesh) this.lineMesh.visible = line;
     if (this.markers) this.markers.visible = markers;
+    this.dynamicLineOn = dynamic;
+    if (this.dynLine) this.dynLine.visible = dynamic;
+  }
+
+  // Dynamic optimal line: the next ~90 m of the racing line, coloured by what the driver
+  // must do at their current speed: green = accelerate, yellow = lift, red = brake.
+  // vAllow[j] is the fastest speed at point j from which every upcoming target speed can
+  // still be reached with the kart's real braking; it is compared with the current speed.
+  updateDynamicLine(world, kart, profile) {
+    const N = 180;
+    if (!this.dynLine) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 2 * 4), 4).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(N * 2 * 2), 2));
+      const idx = [];
+      for (let j = 0; j < N - 1; j++) { const a = j * 2, b = a + 2; idx.push(a, a + 1, b, a + 1, b + 1, b); }
+      g.setIndex(idx);
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, map: TX.chevron(), depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, toneMapped: false }));
+      m.frustumCulled = false; m.renderOrder = 2;
+      this.dynLine = m; this._vAllow = new Float32Array(N);
+      this.scene.add(m);
+    }
+    const tr = world.track, line = world.line, n = tr.n, step = 1; // 0.5 m per point
+    const st = kart.state, i0 = st.proj.i;
+    const dec = profile.decel * 0.95, u = Math.max(0, kart.u);
+    const va = this._vAllow;
+    // Backward pass over the window (plus a look-ahead tail so corners just beyond count).
+    let next = Infinity;
+    for (let j = N - 1 + 60; j >= 0; j--) {
+      const idx = (i0 + 3 + j * step) % n;
+      const vHere = Math.min(profile.v[idx], Math.sqrt(next * next + 2 * dec * tr.ds * step));
+      next = vHere;
+      if (j < N) va[j] = vHere;
+    }
+    const pos = this.dynLine.geometry.attributes.position.array, col = this.dynLine.geometry.attributes.color.array, uv = this.dynLine.geometry.attributes.uv.array;
+    const half = 0.28;
+    for (let j = 0; j < N; j++) {
+      const idx = (i0 + 3 + j * step) % n;
+      const o = line.offset[idx];
+      for (const [k, d] of [[0, o - half], [1, o + half]]) {
+        const b = (j * 2 + k) * 3;
+        pos[b] = tr.x[idx] + tr.nx[idx] * d; pos[b + 1] = 0.034; pos[b + 2] = tr.z[idx] + tr.nz[idx] * d;
+        const c = (j * 2 + k) * 2; uv[c] = k; uv[c + 1] = (st.proj.s + j * tr.ds * step) / 1.6;
+      }
+      const ratio = u / Math.max(0.1, va[j]);
+      let r, g2, bl;
+      if (ratio > 1.02) { r = 1; g2 = 0.16; bl = 0.12; } // brake
+      else if (ratio > 0.93) { r = 1; g2 = 0.8; bl = 0.1; } // lift / coast
+      else { r = 0.1; g2 = 0.95; bl = 0.35; } // accelerate
+      const fade = Math.min(1, j / 8) * Math.min(1, (N - j) / 30);
+      for (let k = 0; k < 2; k++) { const c = (j * 2 + k) * 4; col[c] = r; col[c + 1] = g2; col[c + 2] = bl; col[c + 3] = 0.85 * fade; }
+    }
+    const geo = this.dynLine.geometry;
+    geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true; geo.attributes.uv.needsUpdate = true;
   }
 
   setNight(on) {
@@ -384,16 +440,13 @@ export class GameRenderer {
       let dh = k.h - k.ph; if (dh > Math.PI) dh -= 2 * Math.PI; if (dh < -Math.PI) dh += 2 * Math.PI;
       obj.position.set(x, 0.0, z);
       obj.rotation.y = -(k.ph + dh * alpha);
-      updateKartVisual(obj, k, dt);
+      updateKartVisual(obj, k, dt, k === focus && mode === 'helmet' && !menuOrbit && !tvCam);
       if (!k.isGhost) this._tyreFx(k, dt);
     }
     this._updateSmoke(dt);
     this._updateCamera(dt, focus, mode, lookBack, menuOrbit, tvCam);
     this._updateLights(focus);
     if (this.sky.material.uniforms.time) this.sky.material.uniforms.time.value += dt;
-    // Hide own driver in helmet cam.
-    const fobj = focus && this.kartObjs.get(focus);
-    if (fobj) fobj.userData.drivers[0].group.visible = mode !== 'helmet' || !!menuOrbit || !!tvCam;
     if (this.blurPass) {
       const v = focus ? Math.abs(focus.u) : 0;
       const target = mode === 'chase' || mode === 'tv' ? 0 : Math.max(0, (v - 12) / 10) * 0.6;
@@ -458,6 +511,10 @@ export class GameRenderer {
 
   _updateCamera(dt, k, mode, lookBack, orbit, tvCam) {
     const cam = this.camera, cs = this.camState;
+    // Depth precision: a close near plane is only needed inside the cockpit. Pushing it out
+    // elsewhere stops distant road markings and kerbs from z-fighting.
+    const near = orbit || !k ? 1.0 : tvCam ? 0.5 : mode === 'helmet' || mode === 'bumper' ? 0.04 : 0.2;
+    if (cam.near !== near) { cam.near = near; cam.updateProjectionMatrix(); }
     if (tvCam) {
       cam.position.copy(tvCam.pos);
       cs.look.lerp(tvCam.target, cs.init ? Math.min(1, dt * 6) : 1);
@@ -498,17 +555,36 @@ export class GameRenderer {
       cam.fov = 62 + Math.min(10, sp * 0.4);
     } else {
       const u = obj.userData;
-      let ox, oy, oz, fov;
-      if (mode === 'helmet') { ox = u.eyeX + 0.02; oy = u.eyeHeight + 0.04; oz = u.eyeZ; fov = 78; }
-      else { ox = k.spec.wheelbase * k.spec.cgFront + 0.45; oy = 0.32; oz = 0; fov = 72; }
-      const lean = Math.max(-0.08, Math.min(0.08, -k.ay * 0.006));
-      const wx = obj.position.x + fx * ox + rxv * oz, wz = obj.position.z + fz * ox + rzv * oz;
-      cam.position.set(wx, oy, wz);
-      if (mode === 'helmet') cam.position.y += Math.sin(performance.now() * 0.03) * 0.002 * Math.min(1, Math.abs(k.u) / 10) * (k.surface === 'kerb' ? 6 : 1);
-      cam.up.set(rxv * lean, 1, rzv * lean).normalize();
-      cam.lookAt(wx + fx * 10 * back, oy - 0.3, wz + fz * 10 * back);
-      cam.up.set(0, 1, 0);
-      cam.fov = fov + Math.min(6, Math.abs(k.u) * 0.2);
+      if (mode === 'helmet') {
+        // First person: the driver's eyes, inside the helmet. The head leans with lateral g,
+        // turns slightly towards the apex, bobs on kerbs, and the view follows the body
+        // roll. Own arms, hands, wheel and nose stay visible.
+        const eye = (this._eye ||= new THREE.Vector3()).copy(u.eye);
+        u.body.updateMatrixWorld();
+        u.body.localToWorld(eye);
+        const vib = (k.surface === 'kerb' ? 0.006 : k.surface === 'grass' ? 0.004 : 0.0012) * Math.min(1, Math.abs(k.u) / 8);
+        const t = performance.now();
+        eye.y += Math.sin(t * 0.09) * vib + Math.sin(t * 0.031) * vib * 0.5;
+        cam.position.copy(eye);
+        const look = (cs.headYaw ??= 0);
+        const targetYaw = (lookBack ? Math.PI : 0) + k.steer * 0.22 + Math.max(-0.12, Math.min(0.12, -k.r * 0.05));
+        cs.headYaw = look + (targetYaw - look) * Math.min(1, dt * (lookBack ? 14 : 5));
+        const hy = yaw + cs.headYaw;
+        const lean = Math.max(-0.1, Math.min(0.1, -k.ay * 0.007));
+        cam.up.set(-Math.sin(hy) * lean, 1, Math.cos(hy) * lean).normalize();
+        cam.lookAt(eye.x + Math.cos(hy) * 10, eye.y - 0.55 - Math.max(-0.2, Math.min(0.2, k.ax * 0.02)), eye.z + Math.sin(hy) * 10);
+        cam.up.set(0, 1, 0);
+        cam.fov = 80 + Math.min(5, Math.abs(k.u) * 0.15);
+      } else {
+        const ox = k.spec.wheelbase * k.spec.cgFront + 0.5, oy = 0.3;
+        const wx = obj.position.x + fx * ox, wz = obj.position.z + fz * ox;
+        cam.position.set(wx, oy, wz);
+        const lean = Math.max(-0.08, Math.min(0.08, -k.ay * 0.006));
+        cam.up.set(rxv * lean, 1, rzv * lean).normalize();
+        cam.lookAt(wx + fx * 10 * back, oy - 0.3, wz + fz * 10 * back);
+        cam.up.set(0, 1, 0);
+        cam.fov = 72 + Math.min(6, Math.abs(k.u) * 0.2);
+      }
     }
     cam.updateProjectionMatrix();
   }

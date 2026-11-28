@@ -52,7 +52,10 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
 
 ## Learning aids
 
-- Racing line, coloured by speed zone (red is flat out, blue is mid-speed, yellow is slow corner)
+- Optimal line with three modes, cycled with LB / L (default set in Settings):
+  - Dynamic: the next 90 m of the line, coloured by your speed (green accelerate, yellow lift, red brake).
+  - Full lap: the whole line, coloured by speed zone (red flat out, blue mid-speed, yellow slow corner).
+  - Off.
 - BRAKE boards and painted brake bars at each braking point
 - Orange turn-in cones
 - Corner number boards and on-screen corner callouts
@@ -67,15 +70,23 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
 | Steer | Left stick | A D / ← → |
 | Push-to-pass (race, DRS zone) | A (hold) | E / Shift |
 | Look back | B (hold) | Q |
-| Camera (chase / helmet / bumper / TV) | Y | C |
+| Camera (chase / first person / bumper / TV) | Y | C |
 | Reset to track | X | R |
-| Racing line + markers / Ghost | LB / RB | L / G |
+| Optimal line mode / Ghost | LB / RB | L / G |
 | Day / night | Select | N |
 | Pause | Start | P / Esc |
 
 Pair the 8BitDo Ultimate 2 in XInput mode (its default on PC/Mac). Chrome supports rumble.
 
 ## Graphics and performance
+
+- Detailed procedural rental kart:
+  - tube chassis, wrap-around bumper ring and bucket seat
+  - finned 4-stroke engine, muffler, chain and brake disc
+  - lathe-turned tyres and rims
+- Driver: helmet with a tinted visor, and a two-bone arm rig that keeps the hands on the turning wheel.
+- First-person camera from the driver's eyes: the head leans with g-force, looks towards
+  the apex and shakes over kerbs.
 
 - Physically based materials, HDR sky with image-based lighting, and real-time shadows.
 - Bloom and speed blur. GTAO ambient occlusion on Ultra.

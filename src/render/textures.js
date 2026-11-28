@@ -110,9 +110,11 @@ export function grass() {
       const blade = r();
       const t = n[i];
       height[i] = blade * 0.7 + t * 0.3;
-      img.data[i * 4] = 52 + t * 40 + blade * 22;
-      img.data[i * 4 + 1] = 92 + t * 50 + blade * 34;
-      img.data[i * 4 + 2] = 30 + t * 18 + blade * 10;
+      // Tropical lawn: olive-green, less saturated, with dry yellowish patches.
+      const dry = Math.max(0, t - 0.62) * 2.2;
+      img.data[i * 4] = 50 + t * 26 + blade * 18 + dry * 40;
+      img.data[i * 4 + 1] = 74 + t * 34 + blade * 26 + dry * 18;
+      img.data[i * 4 + 2] = 34 + t * 12 + blade * 8;
       img.data[i * 4 + 3] = 255;
     }
     g.putImageData(img, 0, 0);
@@ -264,5 +266,17 @@ export function glowSprite() {
     grd.addColorStop(1, 'rgba(255,240,210,0)');
     g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
     return toTexture(c, true, false);
+  });
+}
+
+export function chevron() {
+  return memo('chevron', () => {
+    // White chevrons on a soft band (tinted per vertex), pointing along +v (direction of travel).
+    const [c, g] = canvas(64, 64);
+    g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(0, 0, 64, 64);
+    g.fillStyle = 'rgba(255,255,255,1)';
+    g.beginPath(); g.moveTo(4, 14); g.lineTo(32, 46); g.lineTo(60, 14); g.lineTo(60, 28); g.lineTo(32, 60); g.lineTo(4, 28); g.closePath(); g.fill();
+    const t = toTexture(c, true, true);
+    return t;
   });
 }

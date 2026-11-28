@@ -81,6 +81,23 @@ export function buildCircuit(track, opts = {}) {
   const gTex = TX.grass();
   const groundMat = new THREE.MeshStandardMaterial({ map: gTex.map, normalMap: gTex.normalMap, roughness: 0.95, metalness: 0 });
   groundMat.map.repeat.set(300, 300); groundMat.normalMap.repeat.set(300, 300);
+  // Break up visible tiling: blend the texture with itself at two other scales/rotations
+  // and modulate brightness with a very low-frequency pattern (mown stripes, patches).
+  groundMat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
+      #ifdef USE_MAP
+        vec2 uvA = vMapUv;
+        vec2 uvB = mat2(0.8, -0.6, 0.6, 0.8) * vMapUv * 0.37 + 0.13;
+        vec2 uvC = vMapUv * 0.031;
+        vec4 tA = texture2D(map, uvA);
+        vec4 tB = texture2D(map, uvB);
+        float macro = texture2D(map, uvC).g;
+        vec4 texelColor = mix(tA, tB, 0.5);
+        texelColor.rgb *= mix(0.72, 1.18, smoothstep(0.25, 0.75, macro));
+        texelColor.rgb *= 0.94 + 0.06 * sign(sin(vMapUv.x * 0.9));
+        diffuseColor *= texelColor;
+      #endif`);
+  };
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
