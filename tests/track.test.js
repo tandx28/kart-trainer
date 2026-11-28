@@ -19,7 +19,8 @@ describe.each(TRACKS.map((t) => [t.id, t]))('track %s', (_id, def) => {
   });
 
   it('places every corner in lap order', () => {
-    expect(tr.corners.length).toBe(def.corners.length);
+    if (def.autoLayout) expect(tr.corners.length).toBeGreaterThanOrEqual(6);
+    else expect(tr.corners.length).toBe(def.corners.length);
     for (let i = 1; i < tr.corners.length; i++) expect(tr.corners[i].s).toBeGreaterThan(tr.corners[i - 1].s);
   });
 
@@ -42,6 +43,10 @@ describe.each(TRACKS.map((t) => [t.id, t]))('track %s', (_id, def) => {
       expect(tr.clearL[i]).toBeGreaterThan(0.5);
       expect(tr.clearR[i]).toBeGreaterThan(0.5);
     }
+  });
+
+  it('has at least one DRS zone on a straight', () => {
+    expect(tr.drs.length).toBeGreaterThan(0);
   });
 
   it('produces plausible ideal lap times and brake points', () => {

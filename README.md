@@ -4,16 +4,25 @@ A browser kart racing game for learning real karting circuits before you drive t
 renders in WebGL2 at your display's refresh rate (120 Hz+ on ProMotion and high-refresh
 monitors). It works with an 8BitDo Ultimate 2 or any XInput controller, and with a keyboard.
 
-**Play:** https://tandx28.github.io/kart-trainer/ (best in Chrome)
+**Play:** https://tandexun.dev/kart-trainer/ (best in Chrome)
 
 > Fan-made training tool. It is not affiliated with or endorsed by any circuit operator.
 > Track layouts are traced from publicly published circuit maps.
 
 ## Circuits
 
-| Circuit | Length | Corners | Direction |
-|---|---|---|---|
-| Medini Full Circuit (Iskandar Puteri, Johor) | 874 m | 16 | Clockwise |
+| Circuit | Length | Corners | Source | Reference times |
+|---|---|---|---|---|
+| Medini Full Circuit (Iskandar Puteri, Johor) | 874 m | 16 | Published circuit map | Real lap (59.7 s, Stage 2) |
+| Sepang International Kart Track (Selangor) | 1,247 m | 12 (auto) | OpenStreetMap way 107364047 | Pro AI |
+| KL International Kart Circuit | 976 m | 18 (auto) | OpenStreetMap way 1553797207 | Pro AI |
+
+All three run clockwise. Sepang's direction is confirmed by the OSM one-way tag. KL's
+direction is assumed from the OSM node order. Corners and DRS zones on the OSM tracks are
+detected automatically from curvature.
+
+Gamuda Cove, Sutera Mall and Klang are not mapped publicly yet. Send a circuit map or a
+satellite screenshot and a track file can be traced from it, the same way as Medini.
 
 ## Karts
 
@@ -34,6 +43,12 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
 - **Real Session**: a 10-minute practice, like a paid session at the track.
 - **Time Trial**: race your best-lap ghost and the reference time. DRS is off.
 - **Race**: 1 to 7 AI opponents (Rookie / Club / Pro / Alien), 3 to 15 laps, standing start, full contact.
+- **Replays**: open from the pause menu (last minute) or the results screen (whole session).
+  Play/pause, scrub, slow motion, follow any kart, and switch between TV and onboard cameras.
+- **TV cameras**: elevated trackside cameras that zoom to follow the kart. Available live
+  (it is the fourth camera on Y / C) and in replays.
+- **Damage (optional)**: impacts bend the steering (the kart pulls to one side), cost front
+  grip and engine power, show on the kart, and make it smoke when damage is heavy.
 
 ## Learning aids
 
@@ -52,7 +67,7 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
 | Steer | Left stick | A D / ← → |
 | Push-to-pass (race, DRS zone) | A (hold) | E / Shift |
 | Look back | B (hold) | Q |
-| Camera (chase / helmet / bumper) | Y | C |
+| Camera (chase / helmet / bumper / TV) | Y | C |
 | Reset to track | X | R |
 | Racing line + markers / Ghost | LB / RB | L / G |
 | Day / night | Select | N |
@@ -99,7 +114,9 @@ and storage validation. The `tools/` folder holds calibration and audio scripts:
 
 ## Credits
 
-- Engine sound: an original physical-model synthesiser (AudioWorklet). No samples are used.
+- Engine sound: an original physical-model synthesiser (AudioWorklet): combustion pulses,
+  a tuned exhaust pipe, resonances, intake noise and overrun pops. No samples are used.
+- Sepang and KL layouts: © OpenStreetMap contributors, ODbL.
 - Main theme music: "Action Racing Car Speed Motorcycle Automobile Drift Music" by
   lnplusmusic, used under the Pixabay Content License (royalty-free). The music file is not
   covered by this repository's MIT license and must not be redistributed on its own.

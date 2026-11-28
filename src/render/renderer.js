@@ -426,6 +426,12 @@ export class GameRenderer {
       if (k.slide > 0.6 || k.lockup > 0.3) this._puff(k.x - ch * 0.6, k.z - sh * 0.6, k);
     }
     if (k.surface === 'grass' && Math.abs(k.u) > 4 && Math.random() < dt * 12) this._puff(k.x, k.z, k, 0x9b8a6a);
+    // Heavy damage: dark smoke from the engine side.
+    const dmg = k.damage?.total || 0;
+    if (dmg > 0.4 && Math.random() < dt * (4 + dmg * 14)) {
+      const ch = Math.cos(k.h), sh = Math.sin(k.h);
+      this._puff(k.x - ch * 0.5 - sh * 0.4, k.z - sh * 0.5 + ch * 0.4, k, 0x3a3a3a);
+    }
   }
 
   _puff(x, z, k, color = 0xdddddd) {

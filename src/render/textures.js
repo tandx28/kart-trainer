@@ -174,20 +174,26 @@ export function windows(lit = false) {
 
 export function palmFrond() {
   return memo('frond', () => {
-    const [c, g] = canvas(256, 64);
-    g.clearRect(0, 0, 256, 64);
-    g.strokeStyle = '#4a5f22'; g.lineWidth = 3;
-    g.beginPath(); g.moveTo(0, 32); g.lineTo(256, 32); g.stroke();
-    for (let x = 6; x < 250; x += 5) {
-      const len = 30 * Math.sin((x / 256) * Math.PI) + 4;
-      const shade = 70 + Math.floor((x % 15) * 3);
-      g.strokeStyle = `rgb(${40 + shade / 3},${shade + 40},${30})`;
-      g.lineWidth = 2.2;
-      g.beginPath(); g.moveTo(x, 32); g.lineTo(x + 10, 32 - len); g.stroke();
-      g.beginPath(); g.moveTo(x, 32); g.lineTo(x + 10, 32 + len); g.stroke();
+    // Solid, fairly wide leaflets so the alpha survives mipmapping at distance
+    // (thin strokes average out below the alpha-test threshold and vanish).
+    const [c, g] = canvas(512, 128);
+    g.clearRect(0, 0, 512, 128);
+    for (let x = 8; x < 500; x += 9) {
+      const len = 58 * Math.sin((x / 512) * Math.PI) + 8;
+      const shade = 60 + ((x * 7) % 40);
+      g.fillStyle = `rgb(${38 + shade / 4},${shade + 52},${26})`;
+      for (const dir of [-1, 1]) {
+        g.beginPath();
+        g.moveTo(x - 4, 64);
+        g.quadraticCurveTo(x + 10, 64 + dir * len * 0.5, x + 22, 64 + dir * len);
+        g.quadraticCurveTo(x + 14, 64 + dir * len * 0.4, x + 5, 64);
+        g.closePath();
+        g.fill();
+      }
     }
-    const t = toTexture(c, true, false);
-    return t;
+    g.strokeStyle = '#5b5a2c'; g.lineWidth = 6;
+    g.beginPath(); g.moveTo(0, 64); g.lineTo(512, 64); g.stroke();
+    return toTexture(c, true, false);
   });
 }
 

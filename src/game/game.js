@@ -11,6 +11,7 @@ import { Menu, el, button, cycler, slider } from '../ui/menu.js';
 import { Hud, fmtTime, fmtDelta } from '../ui/hud.js';
 import * as Store from './storage.js';
 import { sampleFrames, timeAtS } from './ghost.js';
+import { ReplayRecorder, ReplayPlayer, buildTvCams, selectTvCam } from './replay.js';
 
 const MODES = {
   tour: { name: 'Track Tour', desc: 'A guided lap at reduced speed. Each corner is explained as you approach it.' },
@@ -23,7 +24,9 @@ const MODE_IDS = Object.keys(MODES);
 const TIER_IDS = ['rookie', 'club', 'pro', 'alien'];
 const AI_COLORS = [0x1f6fd6, 0xf2a516, 0x27a845, 0x8e44ad, 0x00a6a6, 0xe056a0, 0x6b6b6b, 0xff6f00];
 const AI_NAMES = ['Aiman', 'Wei Jie', 'Priya', 'Hafiz', 'Mei Ling', 'Arjun', 'Nadia', 'Kenji'];
-const CAMS = ['chase', 'helmet', 'bumper'];
+const CAMS = ['chase', 'helmet', 'bumper', 'tv'];
+const REPLAY_CAMS = ['tv', 'chase', 'helmet', 'bumper'];
+const REPLAY_SPEEDS = [0.25, 0.5, 1, 2];
 
 export class Game {
   constructor(canvas, ui) {
@@ -118,6 +121,7 @@ export class Game {
     const pause = this._screen('menu-pause');
     const pl = pause.querySelector('.list');
     pl.append(button('Resume', () => this.resume(), 'primary'));
+    pl.append(button('Replay', () => this.startReplay('pause')));
     pl.append(button('Restart', () => { this.menu.clear(); this.startSession(); }));
     pl.append(button('Settings', () => this.menu.push(S.settings)));
     pl.append(button('Controls', () => this.menu.push(S.controls)));
@@ -171,7 +175,8 @@ export class Game {
     // Results.
     const res = this._screen('menu-results');
     const rsl = res.querySelector('.list');
-    rsl.append(button('Restart', () => { this.menu.clear(); this.startSession(); }, 'primary'));
+    rsl.append(button('Watch replay', () => this.startReplay('results'), 'primary'));
+    rsl.append(button('Restart', () => { this.menu.clear(); this.startSession(); }));
     rsl.append(button('Main Menu', () => this.toMainMenu()));
     S.results = { el: res, onBack: () => this.toMainMenu() };
   }
@@ -182,7 +187,7 @@ export class Game {
     info.replaceChildren(
       el('div', 'kicker', 'Circuit'),
       el('h2', '', t.fullName),
-      el('p', '', `${t.location} · ${t.lengthM} m · ${t.corners.length} corners · ${t.direction}`),
+      el('p', '', `${t.location} · ${t.lengthM} m · ${this.world?.track.def === t ? this.world.track.corners.length : t.corners?.length ?? '—'} corners · ${t.direction}`),
     );
   }
 
@@ -205,7 +210,7 @@ export class Game {
       el('div', 'kicker', 'Kart'),
       el('h2', '', spec.name),
       el('p', '', spec.blurb),
-      el('p', 'stat', `Reference lap: ${fmtTime(t.targets[spec.id])}`),
+      el('p', 'stat', `${t.targetsAreAI ? 'Pro AI reference' : 'Reference lap'}: ${fmtTime(t.targets[spec.id])}`),
       el('p', 'stat', `Your best: ${rec ? fmtTime(rec.time) : '—'}`),
     );
   }
@@ -310,6 +315,10 @@ export class Game {
       this.gfx.addKart(g, { ghost: true });
     }
     this.camMode = this.settings.camera;
+    this.recorder = new ReplayRecorder(w.karts);
+    this.tvCams = buildTvCams(w.track);
+    this.tvSel = null;
+    this.replay = null;
     this.acc = 0;
     this.state = 'playing';
     this.menu.clear();
@@ -443,17 +452,96 @@ export class Game {
       w.events.length = 0;
     } else if (this.state === 'results') {
       alpha = this._simulate(dt);
+    } else if (this.state === 'replay') {
+      this._replayControls(dt);
+      this.replay.update(dt);
+      alpha = 1;
     }
 
     const menuView = this.state === 'menu' || this.state === 'splash';
-    this.gfx.render(dt, alpha, {
-      focus: menuView ? null : this.player,
-      mode: this.camMode,
-      lookBack: this.session?.lookBack,
+    const replaying = this.state === 'replay';
+    const focus = menuView ? null : replaying ? this.replayFocus : this.player;
+    const mode = replaying ? this.replayCam : this.camMode;
+    this.gfx.render(replaying && !this.replay.playing ? 0 : dt, alpha, {
+      focus,
+      mode,
+      lookBack: !replaying && this.session?.lookBack,
       menuOrbit: menuView ? this.orbit : null,
+      tvCam: !menuView && mode === 'tv' && focus ? this._tvView(focus) : null,
     });
-    this.audio.update(menuView ? null : this.player, w.karts.filter((k) => k !== this.player), this.gfx.camera, this.state === 'paused' || menuView);
+    this.audio.update(menuView ? null : focus, w.karts.filter((k) => k !== focus), this.gfx.camera, this.state === 'paused' || menuView || (replaying && !this.replay.playing));
     if (this.state === 'playing' || this.state === 'results') this._updateHud(dt);
+    if (replaying) this._updateReplayHud();
+  }
+
+  // ---------- TV cameras & replays ----------
+  _tvView(k) {
+    const sel = selectTvCam(this.tvCams, k, this.tvSel);
+    this.tvSel = sel.cam;
+    const tv = (this._tv ||= { pos: { x: 0, y: 0, z: 0 }, target: { x: 0, y: 0, z: 0 }, fov: 30 });
+    tv.pos.x = sel.cam.x; tv.pos.y = sel.cam.y; tv.pos.z = sel.cam.z;
+    const v = k.worldVelocity({});
+    tv.target.x = k.x + v.x * 0.15; tv.target.y = 0.4; tv.target.z = k.z + v.z * 0.15;
+    tv.fov = sel.fov;
+    return tv;
+  }
+
+  startReplay(from) {
+    if (!this.recorder || this.recorder.frames.length < 30) return;
+    this.menu.clear();
+    this.replayFrom = from;
+    this.replay = new ReplayPlayer(this.recorder, this.world.karts);
+    // From the pause menu show the last minute; after a session show everything.
+    if (from === 'pause') this.replay.seek(this.replay.end - 60);
+    this.replayFocus = this.player;
+    this.replayCam = 'tv';
+    this.tvSel = null;
+    this.gfx.camState.init = false;
+    if (this.ghost) this.ghost.hidden = true;
+    this.state = 'replay';
+    this.hud.show(false);
+    this.input.swallow();
+    this._screen('replay-bar').classList.add('active');
+  }
+
+  stopReplay() {
+    this.replay.restore();
+    this._screen('replay-bar').classList.remove('active');
+    this.replay = null;
+    this.gfx.camState.init = false;
+    this.input.swallow();
+    if (this.replayFrom === 'results') { this.state = 'results'; this.hud.show(true); this.menu.push(this.screens.results); }
+    else { this.state = 'paused'; this.hud.show(true); this.menu.push(this.screens.pause); }
+  }
+
+  _replayControls(dt) {
+    const inp = this.input, r = this.replay;
+    if (inp.pressed('back')) { this.stopReplay(); return; }
+    if (inp.pressed('confirm') || inp.pressed('drs')) { if (r.t >= r.end) r.seek(r.start); r.playing = !r.playing; }
+    const scrub = (inp.held('right') || inp.held('stickRight') ? 1 : 0) - (inp.held('left') || inp.held('stickLeft') ? 1 : 0) + inp.throttle - inp.brake;
+    if (Math.abs(scrub) > 0.05) r.seek(r.t + scrub * dt * 6);
+    if (inp.pressed('toggleLine') || inp.pressed('toggleGhost')) {
+      const i = REPLAY_SPEEDS.indexOf(r.speed) + (inp.pressed('toggleGhost') ? 1 : -1);
+      r.speed = REPLAY_SPEEDS[Math.max(0, Math.min(REPLAY_SPEEDS.length - 1, i))];
+    }
+    if (inp.pressed('camera')) { this.replayCam = REPLAY_CAMS[(REPLAY_CAMS.indexOf(this.replayCam) + 1) % REPLAY_CAMS.length]; this.gfx.camState.init = false; }
+    const ks = this.world.karts;
+    if (inp.pressed('up') || inp.pressed('down')) {
+      const i = ks.indexOf(this.replayFocus) + (inp.pressed('down') ? 1 : -1);
+      this.replayFocus = ks[(i + ks.length) % ks.length];
+      this.tvSel = null; this.gfx.camState.init = false;
+    }
+  }
+
+  _updateReplayHud() {
+    const r = this.replay, bar = this._screen('replay-bar');
+    const t = r.t - r.start, total = r.end - r.start;
+    const q = (sel) => bar.querySelector(sel);
+    q('.r-time').textContent = `${fmtTime(t)} / ${fmtTime(total)}`;
+    q('.r-fill').style.width = `${(t / Math.max(0.001, total)) * 100}%`;
+    q('.r-state').textContent = r.playing ? `▶ ${r.speed}×` : '❚❚ paused';
+    q('.r-cam').textContent = `Camera: ${this.replayCam.toUpperCase()}`;
+    q('.r-kart').textContent = this.replayFocus === this.player ? 'Following: You' : `Following: ${this.replayFocus.name}`;
   }
 
   _playerControls(dt) {
@@ -502,6 +590,7 @@ export class Game {
     }
     if (steps >= 60) this.acc = 0;
     if (s) this._processEvents();
+    if (s && this.recorder && w.phase !== 'grid') this.recorder.sample(w.time, dt);
     return Math.min(1, this.acc / PHYS_DT);
   }
 
@@ -639,7 +728,15 @@ export class Game {
     let timer = '';
     if (s.timeLimit) { const r = Math.max(0, s.timeLimit - w.time); timer = `${Math.floor(r / 60)}:${String(Math.floor(r % 60)).padStart(2, '0')}`; }
     const dm = p.damage;
-    const damage = w.damageEnabled && dm.total > 0.02 ? `Damage ${Math.round(dm.total * 100)}%` : '';
+    let damage = '';
+    if (w.damageEnabled && dm.total > 0.02) {
+      const notes = [];
+      if (dm.left - dm.right > 0.15) notes.push('pulls left');
+      else if (dm.right - dm.left > 0.15) notes.push('pulls right');
+      if (dm.rear > 0.3) notes.push('power loss');
+      if (dm.front > 0.3) notes.push('less front grip');
+      damage = `Damage ${Math.round(dm.total * 100)}%${notes.length ? ' · ' + notes.join(', ') : ''}`;
+    }
     this.hud.update(dt, {
       pos, lap, time: lapT, delta, best: st.bestLap ?? s.record?.time, last: st.lastLap?.time, target: s.def.targets[s.spec.id],
       speed, unit: units === 'mph' ? 'mph' : 'km/h', rpm: p.rpm, sectors,

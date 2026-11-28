@@ -120,8 +120,8 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet = 0xfff
   const nose = new THREE.Mesh(noseGeo, paint);
   nose.position.set(fx + 0.32, 0.16, 0); nose.rotation.z = -0.08; body.add(nose);
   // Front panel ("nassau") in front of the driver's legs.
-  const panel = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.28, twin ? 0.9 : 0.42, 2, 0.03), paint);
-  panel.position.set(fx - 0.05, 0.3, 0); panel.rotation.z = 0.35; body.add(panel);
+  const panel = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.2, twin ? 0.9 : 0.4, 2, 0.03), paint);
+  panel.position.set(fx - 0.02, 0.25, 0); panel.rotation.z = 0.45; body.add(panel);
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), new THREE.MeshStandardMaterial({ map: numberPlate(number), roughness: 0.5, transparent: true }));
   plate.position.set(fx + 0.0, 0.34, 0); plate.rotation.y = Math.PI / 2; plate.rotation.x = 0; plate.rotateX(-0.35);
   body.add(plate);
@@ -172,7 +172,7 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet = 0xfff
 
   body.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
 
-  root.userData = { body, wheels, steerPivots: [fPivotL, fPivotR], drivers, paint, nose, rb, eyeHeight: 0.86, eyeX: seatXs[0][0] + 0.06, eyeZ: seatXs[0][1] };
+  root.userData = { body, wheels, steerPivots: [fPivotL, fPivotR], drivers, paint, nose, rb, eyeHeight: 0.92, eyeX: seatXs[0][0] + 0.06, eyeZ: seatXs[0][1] };
   return root;
 }
 
@@ -197,5 +197,8 @@ export function updateKartVisual(obj, kart, dt) {
     u.nose.rotation.y = (dm.left - dm.right) * 0.25;
     u.nose.position.y = 0.16 - dm.front * 0.06;
     u.rb.rotation.y = (dm.rear) * 0.2;
+    // Bent front stub axles: visible camber on the damaged side.
+    u.steerPivots[0].rotation.x = -dm.left * 0.25;
+    u.steerPivots[1].rotation.x = dm.right * 0.25;
   }
 }

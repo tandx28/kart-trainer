@@ -358,12 +358,13 @@ function buildScenery(track, night, seed, cfg) {
   const trunkGeo = new THREE.CylinderGeometry(0.16, 0.24, 1, 7, 6);
   trunkGeo.translate(0, 0.5, 0);
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a6650, roughness: 0.95 });
-  const frondGeo = new THREE.PlaneGeometry(4.2, 1.1, 6, 1);
-  frondGeo.translate(2.1, 0, 0);
+  const frondGeo = new THREE.PlaneGeometry(4.4, 1.6, 6, 1);
+  frondGeo.rotateX(Math.PI / 2); // leaf blade lies flat, then droops via the vertex bend below
+  frondGeo.translate(2.2, 0, 0);
   const pp = frondGeo.attributes.position;
   for (let k = 0; k < pp.count; k++) { const x = pp.getX(k); pp.setY(k, -0.09 * x * x); }
   frondGeo.computeVertexNormals();
-  const frondMat = new THREE.MeshStandardMaterial({ map: TX.palmFrond(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8 });
+  const frondMat = new THREE.MeshStandardMaterial({ map: TX.palmFrond(), alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.8 });
   const palms = [];
   const pad = cfg.indoor ? 0 : 60;
   for (let t = 0; t < 900 && palms.length < (cfg.indoor ? 0 : 70); t++) {
