@@ -1,0 +1,22 @@
+{
+  "name": "kart-trainer",
+  "version": "1.0.0",
+  "description": "Browser kart racing trainer for learning real karting circuits",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

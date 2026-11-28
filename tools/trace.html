@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>trace</title>
+<body style="margin:0"><canvas id="c"></canvas>
+<script type="module">
+import t from '../src/tracks/medini.js';
+const img=new Image(); img.src='../reference/medini-874-map.webp';
+img.onload=()=>{const c=document.getElementById('c');c.width=img.width;c.height=img.height;const g=c.getContext('2d');g.drawImage(img,0,0);
+g.strokeStyle='#00ccff';g.lineWidth=4;g.beginPath();t.points.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));g.closePath();g.stroke();
+g.fillStyle='#f0f';t.points.forEach(p=>{g.beginPath();g.arc(p[0],p[1],5,0,7);g.fill()});
+g.fillStyle='#0a0';t.corners.forEach(k=>{g.beginPath();g.arc(k.at[0],k.at[1],9,0,7);g.fill()});document.title='ready';};
+</script>

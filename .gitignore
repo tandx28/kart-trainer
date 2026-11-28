@@ -1,0 +1,9 @@
+node_modules
+dist
+.DS_Store
+.claude/settings.local.json
+# Reference material that is not ours to redistribute (circuit operator's map, OSM extract)
+reference/*.webp
+reference/*.json
+reference/*.wav
+.claude/

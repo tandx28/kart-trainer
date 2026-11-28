@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="description" content="Kart Trainer: learn real karting circuits in the browser, with a racing line, brake markers, ghosts and AI opponents." />
+  <title>Kart Trainer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2311151a'/%3E%3Cpath d='M14 44 L26 18 L38 18 L30 34 L50 34 L46 44Z' fill='%232bd46b'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="ui">
+    <section id="splash" class="screen splash">
+      <div class="brand"><span class="mark"></span>KART TRAINER</div>
+      <p class="tag">Learn the circuit before you arrive.</p>
+      <p class="hint">Click or press any key to start (this also enables sound).</p>
+      <p class="fine">Best with an 8BitDo Ultimate 2 or any XInput controller in Chrome. Keyboard works too.</p>
+      <p class="fine disclaimer">Fan-made training game. Not affiliated with or endorsed by any circuit operator.</p>
+    </section>
+
+    <section id="menu-main" class="screen menu">
+      <div class="panel left">
+        <div class="brand small"><span class="mark"></span>KART TRAINER</div>
+        <div class="list"></div>
+      </div>
+      <div class="panel right info"></div>
+    </section>
+
+    <section id="menu-setup" class="screen menu">
+      <div class="panel left">
+        <h1>Setup</h1>
+        <p class="desc"></p>
+        <div class="list"></div>
+      </div>
+      <div class="panel right info"></div>
+    </section>
+
+    <section id="menu-pause" class="screen menu dim">
+      <div class="panel center">
+        <h1>Paused</h1>
+        <div class="list"></div>
+      </div>
+    </section>
+
+    <section id="menu-settings" class="screen menu dim">
+      <div class="panel center wide">
+        <h1>Settings</h1>
+        <div class="list scroll"></div>
+      </div>
+    </section>
+
+    <section id="menu-controls" class="screen menu dim">
+      <div class="panel center wide">
+        <h1>Controls</h1>
+        <p class="pad-status"></p>
+        <table class="records controls">
+          <tr><th>Action</th><th>Controller</th><th>Keyboard</th></tr>
+          <tr><td>Throttle</td><td>RT</td><td>W / ↑</td></tr>
+          <tr><td>Brake</td><td>LT</td><td>S / ↓ / Space</td></tr>
+          <tr><td>Steer</td><td>Left stick</td><td>A D / ← →</td></tr>
+          <tr><td>Push-to-pass (DRS zone, race)</td><td>A (hold)</td><td>E / Shift</td></tr>
+          <tr><td>Look back</td><td>B (hold)</td><td>Q</td></tr>
+          <tr><td>Change camera</td><td>Y</td><td>C</td></tr>
+          <tr><td>Reset to track</td><td>X</td><td>R</td></tr>
+          <tr><td>Racing line + markers</td><td>LB</td><td>L</td></tr>
+          <tr><td>Ghost</td><td>RB</td><td>G</td></tr>
+          <tr><td>Day / night</td><td>Select</td><td>N</td></tr>
+          <tr><td>Pause</td><td>Start</td><td>P / Esc</td></tr>
+          <tr><td>Menus</td><td>D-pad / stick, A confirm, B back</td><td>Arrows, Enter, Esc</td></tr>
+        </table>
+        <div class="list"></div>
+      </div>
+    </section>
+
+    <section id="menu-records" class="screen menu dim">
+      <div class="panel center wide">
+        <h1>Records</h1>
+        <div class="info"></div>
+        <div class="list"></div>
+      </div>
+    </section>
+
+    <section id="menu-results" class="screen menu dim">
+      <div class="panel center wide">
+        <h1>Results</h1>
+        <div class="info"></div>
+        <div class="list"></div>
+      </div>
+    </section>
+
+    <section id="hud" class="hud">
+      <div class="tl">
+        <div id="hud-pos" class="big"></div>
+        <div id="hud-lap" class="label"></div>
+        <div id="hud-timer" class="timer"></div>
+        <pre id="hud-board" class="board"></pre>
+      </div>
+      <div class="tc">
+        <div id="hud-time" class="laptime">--:--.---</div>
+        <div id="hud-delta" class="delta"></div>
+        <div class="sectors"><span id="hud-s1">S1</span><span id="hud-s2">S2</span><span id="hud-s3">S3</span></div>
+        <div id="hud-lights" class="lights"></div>
+      </div>
+      <div class="tr">
+        <div class="kv"><span>BEST</span><b id="hud-best">--:--.---</b></div>
+        <div class="kv"><span>LAST</span><b id="hud-last">--:--.---</b></div>
+        <div class="kv"><span>TARGET</span><b id="hud-target">—</b></div>
+        <div id="hud-fps" class="fps"></div>
+      </div>
+      <div id="hud-callout" class="callout"><b id="hud-callout-name"></b><span id="hud-callout-tip"></span></div>
+      <div id="hud-msg"></div>
+      <div class="bl"><canvas id="hud-map" width="220" height="220"></canvas><div id="hud-aids" class="aids"></div></div>
+      <div class="br">
+        <div id="hud-drs" class="drs hidden">DRS</div>
+        <div id="hud-dmg" class="dmg"></div>
+        <div class="speed"><span id="hud-speed">0</span><small id="hud-unit">km/h</small></div>
+        <div class="rpm"><div id="hud-rpm-fill"></div></div>
+      </div>
+    </section>
+  </div>
+  <noscript>Kart Trainer needs JavaScript and WebGL2.</noscript>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
