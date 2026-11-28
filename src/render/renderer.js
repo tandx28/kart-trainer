@@ -40,6 +40,7 @@ const SpeedBlurShader = {
     }`,
 };
 
+const UPV = new THREE.Vector3(0, 1, 0);
 const ZONE_COL = { max: new THREE.Color(0xe53935), mid: new THREE.Color(0x3d8bff), min: new THREE.Color(0xffc21a) };
 
 export class GameRenderer {
@@ -155,12 +156,26 @@ export class GameRenderer {
   }
 
   setTrack(world) {
-    if (this.circuit) { this.scene.remove(this.circuit.group); disposeTree(this.circuit.group); }
+    // Circuits are cached per track: rebuilding meshes and textures is the slow part of
+    // switching sessions, so keep built circuits and just swap them in and out.
+    if (this.circuit) this.scene.remove(this.circuit.group);
+    this._circuits ||= new Map();
     if (this.overlay) { this.scene.remove(this.overlay); disposeTree(this.overlay); }
     if (this.dynLine) { this.scene.remove(this.dynLine); disposeTree(this.dynLine); this.dynLine = null; }
     this.world = world;
     const tr = world.track;
-    this.circuit = buildCircuit(tr, { line: world.line, anisotropy: this.maxAniso, trackName: (tr.def.signName || tr.def.name.toUpperCase()), scenery: tr.def.scenery || {}, seed: tr.def.id.length });
+    this.circuit = this._circuits.get(tr.def.id);
+    if (!this.circuit) {
+      this.circuit = buildCircuit(tr, { line: world.line, anisotropy: this.maxAniso, trackName: (tr.def.signName || tr.def.name.toUpperCase()), scenery: tr.def.scenery || {}, seed: tr.def.id.length });
+      this._circuits.set(tr.def.id, this.circuit);
+    } else if (this._bAnim?.size || this.circuit.barrier.dirty) {
+      // Re-stack tyre walls knocked about in the previous session.
+      const b = this.circuit.barrier, m = new THREE.Matrix4(), q = new THREE.Quaternion();
+      b.base.forEach((p, k) => { b.positions[k] = [...p]; q.setFromAxisAngle(UPV, b.rot[k]); m.compose(new THREE.Vector3(p[0], 0, p[1]), q, new THREE.Vector3(1, 1, 1)); b.mesh.setMatrixAt(k, m); });
+      b.mesh.instanceMatrix.needsUpdate = true;
+      b.dirty = false;
+    }
+    this._bAnim?.clear();
     this.scene.add(this.circuit.group);
     this.skids.count = 0; this.skidHead = 0;
     this._buildIndoor(tr);
@@ -444,7 +459,13 @@ export class GameRenderer {
       if (!k.isGhost) this._tyreFx(k, dt);
     }
     this._updateSmoke(dt);
+    this._updateBarriers(dt);
     this._updateCamera(dt, focus, mode, lookBack, menuOrbit, tvCam);
+    if (this._shake > 0.0005) {
+      const s = this._shake;
+      this.camera.position.x += (Math.random() - 0.5) * s; this.camera.position.y += (Math.random() - 0.5) * s; this.camera.position.z += (Math.random() - 0.5) * s;
+      this._shake *= Math.exp(-dt * 9);
+    }
     this._updateLights(focus);
     if (this.sky.material.uniforms.time) this.sky.material.uniforms.time.value += dt;
     if (this.blurPass) {
@@ -459,9 +480,68 @@ export class GameRenderer {
     else this.renderer.render(this.scene, this.camera);
   }
 
+  // ---- Tyre-wall impacts ----
+  // Stacks near the contact point get an impulse away from the track, wobble on a damped
+  // spring, tilt, and settle slightly displaced (as real tyre walls do).
+  barrierHit(x, z, nx, nz, speed, isPlayer) {
+    const b = this.circuit?.barrier;
+    if (!b || speed < 0.8) return;
+    this._bAnim ||= new Map();
+    const cx = Math.floor(x / 2), cz = Math.floor(z / 2);
+    const mag = Math.min(2.2, speed * 0.16);
+    for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gz = cz - 1; gz <= cz + 1; gz++) {
+      for (const k of b.grid.get(gx + ',' + gz) || []) {
+        const [px, pz] = b.positions[k];
+        const d = Math.hypot(px - x, pz - z);
+        if (d > 1.7) continue;
+        const f = Math.exp(-(d * d) / 0.9);
+        const a = this._bAnim.get(k) || { ox: 0, oz: 0, vx: 0, vz: 0, rx: 0, rz: 0, tilt: 0, vt: 0 };
+        a.vx -= nx * mag * f; a.vz -= nz * mag * f;
+        a.vt += mag * f * 2.2;
+        // Part of the push is permanent: the stack slides back a little and stays there.
+        a.rx = Math.max(-0.35, Math.min(0.35, a.rx - nx * mag * f * 0.08));
+        a.rz = Math.max(-0.35, Math.min(0.35, a.rz - nz * mag * f * 0.08));
+        a.dx = -nx; a.dz = -nz;
+        this._bAnim.set(k, a);
+        b.dirty = true;
+      }
+    }
+    // Rubber dust from the impact.
+    const n = Math.min(4, 1 + Math.floor(speed / 3));
+    for (let i = 0; i < n; i++) this._puff(x + (Math.random() - 0.5) * 0.6, z + (Math.random() - 0.5) * 0.6, { worldVelocity: () => ({ x: -nx * 2, z: -nz * 2 }) }, 0x5b5348);
+    if (isPlayer) this.shakeCamera(Math.min(0.09, speed * 0.012));
+  }
+
+  shakeCamera(amount) { this._shake = Math.max(this._shake || 0, amount); }
+
+  _updateBarriers(dt) {
+    if (!this._bAnim || !this._bAnim.size || !this.circuit?.barrier) return;
+    const b = this.circuit.barrier, m = (this._bm ||= new THREE.Matrix4()), q = (this._bq ||= new THREE.Quaternion());
+    const qt = (this._bqt ||= new THREE.Quaternion()), ax = (this._bax ||= new THREE.Vector3()), p = (this._bp ||= new THREE.Vector3()), one = (this._b1 ||= new THREE.Vector3(1, 1, 1));
+    const h = Math.min(dt, 1 / 30);
+    for (const [k, a] of this._bAnim) {
+      // Damped springs: position towards the settled offset, tilt towards upright.
+      const kx = -60 * (a.ox - a.rx) - 9 * a.vx, kz = -60 * (a.oz - a.rz) - 9 * a.vz;
+      a.vx += kx * h; a.vz += kz * h; a.ox += a.vx * h; a.oz += a.vz * h;
+      a.vt += (-90 * a.tilt - 10 * a.vt) * h; a.tilt += a.vt * h;
+      const [px, pz] = b.positions[k];
+      p.set(px + a.ox, 0, pz + a.oz);
+      q.setFromAxisAngle(UPV, b.rot[k]);
+      ax.set(a.dz || 0, 0, -(a.dx || 0)).normalize();
+      if (ax.lengthSq() > 0) { qt.setFromAxisAngle(ax, Math.max(-0.5, Math.min(0.5, a.tilt))); q.premultiply(qt); }
+      m.compose(p, q, one);
+      b.mesh.setMatrixAt(k, m);
+      if (Math.abs(a.vx) + Math.abs(a.vz) + Math.abs(a.vt) + Math.abs(a.tilt) < 0.002 && Math.abs(a.ox - a.rx) + Math.abs(a.oz - a.rz) < 0.002) {
+        b.positions[k] = [px + a.rx, pz + a.rz, b.positions[k][2]];
+        this._bAnim.delete(k);
+      }
+    }
+    b.mesh.instanceMatrix.needsUpdate = true;
+  }
+
   _tyreFx(k, dt) {
     k._skidAcc = (k._skidAcc || 0) + Math.abs(k.u) * dt;
-    const sliding = k.slide > 0.45 && Math.abs(k.u) > 3 && k.surface !== 'grass';
+    const sliding = k.slide > 0.55 && Math.abs(k.u) > 3 && k.surface !== 'grass';
     if (sliding && k._skidAcc > 0.3) {
       k._skidAcc = 0;
       const ch = Math.cos(k.h), sh = Math.sin(k.h);
@@ -476,7 +556,7 @@ export class GameRenderer {
         this.skids.count = Math.min(this.skidMax, this.skids.count + 1);
       }
       this.skids.instanceMatrix.needsUpdate = true;
-      if (k.slide > 0.6 || k.lockup > 0.3) this._puff(k.x - ch * 0.6, k.z - sh * 0.6, k);
+      if (k.slide > 0.75 || k.lockup > 0.4) this._puff(k.x - ch * 0.6, k.z - sh * 0.6, k);
     }
     if (k.surface === 'grass' && Math.abs(k.u) > 4 && Math.random() < dt * 12) this._puff(k.x, k.z, k, 0x9b8a6a);
     // Heavy damage: dark smoke from the engine side.

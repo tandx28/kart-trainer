@@ -330,3 +330,39 @@ export function checkerPlate() {
     return t;
   });
 }
+
+// Barrier tyre: lathe UVs run around the tyre (u) and across the section (v). Sidewalls
+// carry faint moulded lettering and the tread band has worn grooves and scuffs.
+export function barrierTyre() {
+  return memo('barrier-tyre', () => {
+    const [c, g] = canvas(512, 128);
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 512, 128);
+    const r = rng(41);
+    // Tread band in the middle of v (outer face).
+    g.fillStyle = '#d4d4d4'; g.fillRect(0, 44, 512, 40);
+    for (let x = 0; x < 512; x += 10) { g.fillStyle = '#9a9a9a'; g.fillRect(x, 46, 4, 36); }
+    for (let x = 0; x < 512; x += 64) { g.fillStyle = '#8f8f8f'; g.fillRect(x, 62, 64, 3); }
+    // Sidewall lettering (both sides), faint.
+    g.fillStyle = '#c8c8c8'; g.font = 'bold 16px system-ui, sans-serif';
+    for (const y of [26, 112]) { g.fillText('185/65 R15', 20, y); g.fillText('TUBELESS', 200, y); g.fillText('RADIAL', 380, y); }
+    // Scuffs, dust and rubber marks.
+    for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${150 + r() * 60},${140 + r() * 50},${120 + r() * 40},${r() * 0.25})`; g.fillRect(r() * 512, r() * 128, 1 + r() * 6, 1 + r() * 2); }
+    const t = toTexture(c, true, true);
+    t.repeat.set(1, 1);
+    return t;
+  });
+}
+
+// Kart tyre: slick rental tyre with sidewall lettering, used as a colour map.
+export function kartTyre() {
+  return memo('kart-tyre', () => {
+    const [c, g] = canvas(512, 64);
+    g.fillStyle = '#2a2a2b'; g.fillRect(0, 0, 512, 64);
+    g.fillStyle = '#1d1d1e'; g.fillRect(0, 18, 512, 28); // tread
+    const r = rng(9);
+    for (let i = 0; i < 600; i++) { g.fillStyle = `rgba(80,80,80,${r() * 0.3})`; g.fillRect(r() * 512, 18 + r() * 28, 2, 1); }
+    g.fillStyle = '#5c5c5e'; g.font = 'bold 9px system-ui, sans-serif';
+    for (const y of [12, 58]) for (let x = 0; x < 512; x += 128) g.fillText('KART · 10x4.50-5', x + 8, y);
+    return toTexture(c, true, true);
+  });
+}

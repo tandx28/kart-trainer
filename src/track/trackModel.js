@@ -249,23 +249,44 @@ export class TrackModel {
   _computeClearance() {
     const n = this.n, hw = this.halfWidth;
     const maxRun = this.def.runoffM ?? 9;
+    // Barrier placement on the "Voronoi" boundary: for each side, the largest runoff c
+    // such that the barrier point (edge + c) is no closer to any other part of the
+    // circuit than to its own section. Barriers between close sections then meet on the
+    // midline instead of hugging the track or crossing each other in the infield.
     const stride = 2;
-    for (let i = 0; i < n; i += 1) {
-      let cl = maxRun, cr = maxRun;
+    const others = (i) => {
+      const out = [];
       for (let j = 0; j < n; j += stride) {
         let ds = Math.abs(this.s[j] - this.s[i]);
         ds = Math.min(ds, this.length - ds);
-        if (ds < 25) continue;
-        const dx = this.x[j] - this.x[i], dz = this.z[j] - this.z[i];
-        const fwd = dx * this.tx[i] + dz * this.tz[i];
-        if (Math.abs(fwd) > 4) continue;
-        const lat = dx * this.nx[i] + dz * this.nz[i];
-        // Distance between edges of the two sections, split evenly between them.
-        const gap = (Math.abs(lat) - 2 * hw) / 2;
-        if (lat > 0) cr = Math.min(cr, gap); else cl = Math.min(cl, gap);
+        if (ds > 18) out.push(j);
       }
-      this.clearL[i] = Math.max(0.6, cl);
-      this.clearR[i] = Math.max(0.6, cr);
+      return out;
+    };
+    const near = (px, pz, idx, lim) => {
+      let m = Infinity;
+      for (const j of idx) {
+        const d = (this.x[j] - px) ** 2 + (this.z[j] - pz) ** 2;
+        if (d < m) { m = d; if (m < lim) return Math.sqrt(m); }
+      }
+      return Math.sqrt(m);
+    };
+    for (let i = 0; i < n; i++) {
+      // Only sections within reach matter; prefilter by distance for speed.
+      const cand = others(i).filter((j) => (this.x[j] - this.x[i]) ** 2 + (this.z[j] - this.z[i]) ** 2 < (2 * (hw + maxRun) + 2) ** 2);
+      for (const side of [-1, 1]) {
+        let lo = 0, hi = maxRun;
+        if (!cand.length) { lo = maxRun; } else {
+          for (let it = 0; it < 9; it++) {
+            const c = (lo + hi) / 2, d = hw + c;
+            const px = this.x[i] + this.nx[i] * d * side, pz = this.z[i] + this.nz[i] * d * side;
+            // Distance from the barrier point to the other section's centreline, minus its
+            // half width, must be at least our own runoff c (point nearer to us than to it).
+            if (near(px, pz, cand, 0) - hw >= c) lo = c; else hi = c;
+          }
+        }
+        if (side < 0) this.clearL[i] = Math.max(0.6, lo); else this.clearR[i] = Math.max(0.6, lo);
+      }
     }
     // On the inside of a corner the barrier must stay inside the turning radius, or the
     // offset curve folds over itself (barriers criss-crossing the infield at hairpins).
@@ -275,7 +296,7 @@ export class TrackModel {
       for (let o = -W; o <= W; o++) {
         const k = this.curv[(i + o + n) % n];
         if (Math.abs(k) < 1e-3) continue;
-        const room = Math.max(0.6, 1 / Math.abs(k) - hw - 1.2);
+        const room = Math.max(0.6, 1 / Math.abs(k) - hw - 0.65);
         if (k > 0) limR = Math.min(limR, room); else limL = Math.min(limL, room);
       }
       this.clearL[i] = Math.min(this.clearL[i], limL);

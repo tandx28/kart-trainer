@@ -13,7 +13,7 @@ export default {
   indoor: false,
   autoLayout: true,
   // Pro-AI reference times (no published real-world lap times for this layout).
-  targets: {"stage2": 76.5, "ultra": 69.6, "twin": 81.2},
+  targets: {"stage2": 77.4, "ultra": 70.2, "twin": 82.4},
   targetsAreAI: true,
   points: [
     [19.23, -4.77], [14.97, 13.72], [4.77, 64.16], [-6.58, 116.72], [-8.12, 121.43], [-9.58, 124.99],

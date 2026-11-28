@@ -98,3 +98,13 @@ describe('race', () => {
     expect(w.events.some((e) => e.kind === 'kart')).toBe(true);
   });
 });
+
+describe('reverse', () => {
+  it('backs up slowly when reverse is held from a standstill', () => {
+    const k = new Kart(KART_SPECS.stage2);
+    for (let i = 0; i < 240 * 4; i++) { k.setInputs(0, 0, 0.6, 1); k.step(PHYS_DT, { grip: 1, drag: 0 }); }
+    expect(k.u).toBeLessThan(-2);
+    expect(k.u).toBeGreaterThan(-3.3);
+    expect(Math.abs(k.h)).toBeGreaterThan(0.2); // steering still turns the kart in reverse
+  });
+});

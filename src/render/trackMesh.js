@@ -3,6 +3,7 @@
 // floodlights, clubhouse, paddock, palms and a distant skyline.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as TX from './textures.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -175,11 +176,11 @@ export function buildCircuit(track, opts = {}) {
   }
 
   // --- Tyre barriers (instanced stacks) ---
-  const stackGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.66, 14, 1, false);
-  const tyreTex = TX.tyre();
-  tyreTex.repeat.set(3, 1);
-  // Per-instance colour = paint; the tread texture is used as a bump map for the grooves.
-  const stackMat = new THREE.MeshStandardMaterial({ bumpMap: tyreTex, bumpScale: 2, roughness: 0.9, color: 0xffffff });
+  // A stack of three real tyres: each a lathe-turned tyre section (rounded tread,
+  // sidewalls and the open bead hole), slightly offset and rotated so stacks look hand-
+  // placed. Shared by every instance; per-instance colour gives painted rows.
+  const stackGeo = tyreStackGeometry();
+  const stackMat = new THREE.MeshStandardMaterial({ map: TX.barrierTyre(), roughness: 0.88, metalness: 0, color: 0xffffff });
   const positions = [];
   const seen = new Set();
   const outer = []; // outer perimeter points (for fences/lights)
@@ -209,7 +210,7 @@ export function buildCircuit(track, opts = {}) {
   const colA = new THREE.Color(0x121213), colRed = new THREE.Color(0xa81c1c), colBlue = new THREE.Color(0x1d3f9a), colWhite = new THREE.Color(0xd8d8d8);
   positions.forEach(([x, z, i], k) => {
     q.setFromAxisAngle(UP, (k * 1.7) % (Math.PI * 2));
-    pv.set(x, 0.33, z);
+    pv.set(x, 0, z);
     mtx.compose(pv, q, sc);
     stacks.setMatrixAt(k, mtx);
     // Mostly black tyres with occasional painted runs, like a real tyre wall.
@@ -218,7 +219,16 @@ export function buildCircuit(track, opts = {}) {
   });
   stacks.castShadow = true; stacks.receiveShadow = true;
   stacks.name = 'barriers';
+  stacks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(stacks);
+  // Spatial grid (2 m cells) so impacts can find the stacks they hit.
+  const grid = new Map();
+  positions.forEach(([x, z], k) => {
+    const key = Math.floor(x / 2) + ',' + Math.floor(z / 2);
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(k);
+  });
+  const barrier = { mesh: stacks, positions, base: positions.map((p) => [...p]), grid, rot: positions.map((_, k) => (k * 1.7) % (Math.PI * 2)) };
 
   // --- Catch fence + floodlights on the outer perimeter ---
   const fenceTex = TX.fence();
@@ -313,7 +323,24 @@ export function buildCircuit(track, opts = {}) {
   const scen = buildScenery(track, night, opts.seed ?? 1, opts.scenery ?? {});
   group.add(scen);
 
-  return { group, night };
+  return { group, night, barrier };
+}
+
+function tyreStackGeometry() {
+  const prof = [];
+  const rIn = 0.17, rOut = 0.29, h = 0.2;
+  // Cross-section of a car tyre: bead -> sidewall -> rounded shoulder -> tread and back.
+  prof.push([rIn, -h * 0.42], [rIn + 0.02, -h * 0.5], [rOut - 0.035, -h * 0.5], [rOut - 0.008, -h * 0.4], [rOut, -h * 0.2], [rOut, h * 0.2], [rOut - 0.008, h * 0.4], [rOut - 0.035, h * 0.5], [rIn + 0.02, h * 0.5], [rIn, h * 0.42]);
+  const geos = [];
+  for (let t = 0; t < 3; t++) {
+    const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 14);
+    g.rotateY(t * 0.9);
+    g.translate((t - 1) * 0.012, h / 2 + t * (h + 0.006), (t % 2 ? -0.01 : 0.008));
+    geos.push(g);
+  }
+  const merged = mergeGeometries(geos, false);
+  geos.forEach((g) => g.dispose());
+  return merged;
 }
 
 function buildClubhouse(night, name) {

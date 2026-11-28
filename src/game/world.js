@@ -4,6 +4,7 @@
 import { TrackModel } from '../track/trackModel.js';
 import { computeRacingLine, speedProfile, brakePoints } from '../track/racingLine.js';
 import { Kart } from '../physics/kart.js';
+import { KART_SPECS } from '../physics/kartSpecs.js';
 import { AIDriver, AI_TIERS } from '../ai/aiDriver.js';
 
 export const PHYS_DT = 1 / 240;
@@ -14,17 +15,32 @@ const SURF = {
   grass: { grip: 0.55, drag: 0.24 },
 };
 
+// Track geometry, racing line and speed profiles depend only on the track (and kart/tier),
+// so they are computed once per track and shared by every World built on it. This makes
+// restarting a session or returning to the menu instant.
+const TRACK_CACHE = new Map();
+function trackData(def) {
+  let d = TRACK_CACHE.get(def.id);
+  if (!d) {
+    const track = new TrackModel(def);
+    d = { track, line: computeRacingLine(track, { spec: KART_SPECS.stage2 }), profiles: new Map() };
+    TRACK_CACHE.set(def.id, d);
+  }
+  return d;
+}
+
 export class World {
   constructor(trackDef, opts = {}) {
-    this.track = new TrackModel(trackDef);
-    this.line = computeRacingLine(this.track);
+    const td = trackData(trackDef);
+    this.track = td.track;
+    this.line = td.line;
     this.karts = [];
     this.ais = [];
     this.time = 0;
     this.drsEnabled = !!opts.drs;
     this.damageEnabled = !!opts.damage;
     this.events = []; // collision / kerb events consumed by audio, rumble, replay
-    this._profiles = new Map();
+    this._profiles = td.profiles;
     this.lapsTarget = opts.laps ?? 0;
     this.phase = 'running'; // 'grid' | 'running' | 'finished'
     this.finishOrder = [];
@@ -178,7 +194,7 @@ export class World {
         const tx = -nz, tz = nx;
         const vt = v2.x * tx + v2.z * tz;
         k.setWorldVelocity(v2.x - tx * vt * 0.12, v2.z - tz * vt * 0.12);
-        this._impact(k, -vn, nx, nz, 'barrier', e === 0 ? 'front' : 'rear');
+        this._impact(k, -vn, nx, nz, 'barrier', e === 0 ? 'front' : 'rear', null, cx - nx * r, cz - nz * r);
       }
     }
   }
@@ -227,9 +243,9 @@ export class World {
     }
   }
 
-  _impact(k, speed, nx, nz, kind, zone, other = null) {
+  _impact(k, speed, nx, nz, kind, zone, other = null, cx = k.x, cz = k.z) {
     if (speed < 0.4) return;
-    this.events.push({ t: this.time, kart: k.id, kind, speed, zone, other: other ? other.id : -1, x: k.x, z: k.z });
+    this.events.push({ t: this.time, kart: k.id, kind, speed, zone, other: other ? other.id : -1, x: k.x, z: k.z, nx, nz, cx, cz });
     if (this.damageEnabled && speed > 2.5) {
       const amt = Math.min(0.5, (speed - 2.5) * 0.04);
       const d = k.damage;

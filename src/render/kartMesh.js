@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { numberPlate, liveryTexture, checkerPlate } from './textures.js';
+import { numberPlate, liveryTexture, checkerPlate, kartTyre } from './textures.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const UPV = V(0, 1, 0);
@@ -25,6 +25,7 @@ function mats() {
     alu: new THREE.MeshStandardMaterial({ color: 0xc7ccd2, metalness: 1.0, roughness: 0.22 }),
     plastic: new THREE.MeshPhysicalMaterial({ color: 0x15171a, roughness: 0.55, metalness: 0, clearcoat: 0.25, clearcoatRoughness: 0.6 }),
     rubber: new THREE.MeshStandardMaterial({ color: 0x1a1a1b, roughness: 0.9, metalness: 0 }),
+    tyre: new THREE.MeshStandardMaterial({ map: kartTyre(), roughness: 0.82, metalness: 0 }),
     engine: new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.65, roughness: 0.48 }),
     engineRed: new THREE.MeshStandardMaterial({ color: 0xb3202a, roughness: 0.45, metalness: 0.2 }),
     exhaust: new THREE.MeshStandardMaterial({ color: 0x6d5a48, metalness: 0.85, roughness: 0.5 }),
@@ -104,7 +105,7 @@ function wheel(radius, width, rimMat) {
   pts.push(new THREE.Vector2(rIn, wh * 0.9));
   const tyreGeo = new THREE.LatheGeometry(pts, 40);
   tyreGeo.rotateX(Math.PI / 2);
-  g.add(new THREE.Mesh(tyreGeo, M.rubber));
+  g.add(new THREE.Mesh(tyreGeo, M.tyre));
   // Rim: dished lathe profile.
   const rp = [[0.02, -wh * 0.95], [rIn * 0.98, -wh * 0.95], [rIn, -wh * 0.85], [rIn * 0.96, 0], [rIn, wh * 0.85], [rIn * 0.98, wh * 0.95], [rIn * 0.35, wh * 0.6], [0.02, wh * 0.6]]
     .map(([r, y]) => new THREE.Vector2(r, y));

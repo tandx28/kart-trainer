@@ -94,6 +94,9 @@ export class Game {
     const main = this._screen('menu-main');
     const list = main.querySelector('.list');
     MODE_IDS.forEach((m) => list.append(button(MODES[m].name, () => { this.cfg.mode = m; this._openSetup(); })));
+    const tod = cycler('Time of day', [false, true], () => this.settings.night, (v) => this._setNight(v), (v) => (v ? 'Night' : 'Day'));
+    tod.classList.add('tod');
+    list.append(tod);
     list.append(button('Settings', () => this.menu.push(S.settings)));
     list.append(button('Controls', () => this.menu.push(S.controls)));
     list.append(button('Records', () => { this._fillRecords(); this.menu.push(S.records); }));
@@ -110,7 +113,6 @@ export class Game {
       laps: cycler('Laps', [3, 4, 5, 6, 8, 10, 12, 15], () => this.cfg.laps, (v) => { this.cfg.laps = v; }),
       drs: cycler('DRS (push-to-pass)', [true, false], () => this.settings.drs, (v) => { this.settings.drs = v; this.saveSettings(); }, (v) => (v ? 'On' : 'Off')),
       damage: cycler('Damage', [false, true], () => this.settings.damage, (v) => { this.settings.damage = v; this.saveSettings(); }, (v) => (v ? 'On' : 'Off')),
-      night: cycler('Time of day', [false, true], () => this.settings.night, (v) => this._setNight(v), (v) => (v ? 'Night' : 'Day')),
     };
     Object.values(rows).forEach((r) => sl.append(r));
     sl.append(button('Start', () => this.startSession(), 'primary'));
@@ -341,12 +343,15 @@ export class Game {
   resume() {
     this.menu.clear();
     this.input.swallow(); // the key that closed the menu must not re-pause
+    this._resumedThisFrame = true;
     this.state = 'playing';
     this.last = performance.now();
   }
 
   toMainMenu() {
     this.menu.clear();
+    this.input.swallow();
+    if (this.replay) { this.replay.restore(); this.replay = null; this._screen('replay-bar').classList.remove('active'); }
     this.hud.show(false);
     this.state = 'menu';
     this.session = null; this.player = null; this.ghost = null;
@@ -438,7 +443,9 @@ export class Game {
         sp.querySelector('.hint').textContent = 'Controller detected. Click once or press Enter to enable sound and start.';
       }
     }
-    if (this.state === 'menu' || this.state === 'paused' || this.state === 'results') this.menu.update(dt);
+    // P / Start / Esc on the pause screen resumes (pause is a toggle).
+    if (this.state === 'paused' && this.menu.current === this.screens.pause && inp.pressed('pause')) this.resume();
+    else if (this.state === 'menu' || this.state === 'paused' || this.state === 'results') this.menu.update(dt);
 
     const w = this.world;
     let alpha = 1;
@@ -559,7 +566,8 @@ export class Game {
 
   _playerControls(dt) {
     const inp = this.input, p = this.player, s = this.session;
-    if (inp.pressed('pause')) { this.pause(); return; }
+    const justResumed = this._resumedThisFrame; this._resumedThisFrame = false;
+    if (inp.pressed('pause') && !justResumed) { this.pause(); return; }
     if (s.mode === 'tour' && inp.pressed('back') && !inp.held('pause')) { this.toMainMenu(); return; }
     if (inp.pressed('camera')) {
       this.camMode = CAMS[(CAMS.indexOf(this.camMode) + 1) % CAMS.length];
@@ -567,7 +575,6 @@ export class Game {
       this.hud.message({ chase: 'Chase camera', helmet: 'First person', bumper: 'Bumper camera', tv: 'TV camera' }[this.camMode], '', 1.2);
       this.gfx.camState.init = false;
     }
-    if (inp.pressed('dayNight')) this._setNight(!this.settings.night);
     if (inp.pressed('toggleLine')) {
       const order = ['dynamic', 'full', 'off'];
       this.lineMode = order[(order.indexOf(this.lineMode) + 1) % order.length];
@@ -586,7 +593,13 @@ export class Game {
     }
     const aiControlled = s.mode === 'tour' || p.state.finished;
     if (!aiControlled) {
-      p.setInputs(inp.throttle, inp.brake, inp.steer);
+      // Reverse: hold the brake once stopped (about 0.35 s) to back up; throttle cancels.
+      if (inp.throttle > 0.05) s.revT = 0;
+      else if (inp.brake > 0.3 && Math.abs(p.u) < 0.4) s.revT = (s.revT || 0) + dt;
+      else if (inp.brake < 0.1) s.revT = 0;
+      const rev = s.revT > 0.35 ? inp.brake : 0;
+      p.setInputs(inp.throttle, rev > 0 ? 0 : inp.brake, inp.steer, rev);
+      s.reversing = rev > 0 || p.u < -0.3;
       const w = this.world;
       const ahead = w.kartAhead(p, 25);
       const avail = w.drsEnabled && w.track.inDRS(p.state.proj.s) && ahead && ahead.gap / Math.max(1, p.u) < 1.0;
@@ -641,6 +654,8 @@ export class Game {
           this.hud.message(msg, 'good', 3);
         } else this.hud.message(msg + (rec ? `  (${fmtDelta(e.lapTime - rec.time)})` : ''), '', 2.5);
       } else if (e.kind === 'barrier' || e.kind === 'kart') {
+        if (e.kind === 'barrier') this.gfx.barrierHit(e.cx, e.cz, e.nx, e.nz, e.speed, e.kart === p.id);
+        else if (e.kart === p.id && e.speed > 1.5) this.gfx.shakeCamera(Math.min(0.06, e.speed * 0.008));
         if (e.kart === p.id) {
           this.audio.impact(e.speed);
           this.input.rumble(Math.min(1, e.speed / 8), Math.min(1, e.speed / 5), 160);
@@ -755,7 +770,7 @@ export class Game {
     }
     this.hud.update(dt, {
       pos, lap, time: lapT, delta, best: st.bestLap ?? s.record?.time, last: st.lastLap?.time, target: s.def.targets[s.spec.id],
-      speed, unit: units === 'mph' ? 'mph' : 'km/h', rpm: p.rpm, sectors,
+      speed, unit: (units === 'mph' ? 'mph' : 'km/h') + (s.reversing ? ' · R' : ''), rpm: p.rpm, sectors,
       drs: w.drsEnabled ? (p.drsActive ? 'on' : s.drsAvail ? 'avail' : 'idle') : null,
       fps: this.settings.showFps ? `${this.fps.value} FPS` : '', timer,
       aids: `LB line: ${{ dynamic: 'dynamic', full: 'full', off: 'off' }[this.lineMode]}${this.ghost ? (this.aids.ghost ? '  ·  RB ghost ✓' : '  ·  RB ghost ✗') : ''}`,

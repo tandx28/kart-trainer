@@ -6,7 +6,7 @@
 const G = 9.81;
 
 export function computeRacingLine(track, opts = {}) {
-  const margin = opts.margin ?? 1.0; // kart half-width plus safety
+  const margin = opts.margin ?? 0.75; // kart half-width; the inside wheels may run onto the kerb
   const step = opts.step ?? 4; // optimise every `step` samples (2 m)
   const n = track.n;
   const m = Math.floor(n / step);
@@ -32,11 +32,41 @@ export function computeRacingLine(track, opts = {}) {
       off[k] = Math.max(-lim, Math.min(lim, o));
     }
   }
-  // Expand back to full resolution by linear interpolation.
+  let line = lineFromControls(track, off, step);
+  // Refine for lap time: the minimum-curvature line ignores that braking and traction
+  // matter (it apexes too early and doesn't use the full exit). Coordinate descent with
+  // smooth bumps on the control offsets, keeping any change that lowers the lap time of
+  // the reference kart's speed profile.
+  if (opts.spec && opts.optimise !== false) {
+    let best = speedProfile(line, opts.spec).lapTime;
+    const trial = new Float64Array(m);
+    for (const delta of [0.7, 0.4, 0.22, 0.12]) {
+      for (let k = 0; k < m; k++) {
+        for (const dir of [1, -1]) {
+          trial.set(off);
+          for (let j = -4; j <= 4; j++) {
+            const q = (k + j + m) % m;
+            trial[q] = Math.max(-lim, Math.min(lim, trial[q] + dir * delta * Math.exp(-(j * j) / 5)));
+          }
+          const cand = lineFromControls(track, trial, step);
+          const t = speedProfile(cand, opts.spec).lapTime;
+          if (t < best - 1e-4) { best = t; off.set(trial); line = cand; break; }
+        }
+      }
+    }
+  }
+  return line;
+}
+
+// Build the full-resolution line from control offsets (Catmull-Rom between controls so
+// the line has no kinks), with curvature and segment lengths.
+export function lineFromControls(track, off, step) {
+  const n = track.n, m = off.length;
   const offset = new Float64Array(n);
   for (let i = 0; i < n; i++) {
-    const f = i / step, k = Math.floor(f) % m, k2 = (k + 1) % m, w = f - Math.floor(f);
-    offset[i] = off[k] + (off[k2] - off[k]) * w;
+    const f = i / step, k = Math.floor(f) % m, t = f - Math.floor(f);
+    const p0 = off[(k - 1 + m) % m], p1 = off[k], p2 = off[(k + 1) % m], p3 = off[(k + 2) % m];
+    offset[i] = 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
   }
   const x = new Float64Array(n), z = new Float64Array(n);
   for (let i = 0; i < n; i++) {
@@ -67,7 +97,9 @@ export function computeRacingLine(track, opts = {}) {
 export function speedProfile(line, spec, opts = {}) {
   const n = line.n;
   const gripScale = opts.gripScale ?? 1;
-  const mu = spec.mu * gripScale * 0.92; // usable grip in steady cornering
+  // Usable steady-state cornering grip: the front axle limits (narrow fronts at 0.82 of
+  // the rear grip coefficient, see kart.js), so the profile uses slightly less than that.
+  const mu = spec.mu * gripScale * 0.8;
   const vTop = spec.topSpeed * (opts.topScale ?? 1);
   const m = spec.mass;
   const power = spec.hp * 745.7 * 0.95;

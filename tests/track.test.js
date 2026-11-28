@@ -6,7 +6,7 @@ import { TRACKS } from '../src/tracks/index.js';
 
 describe.each(TRACKS.map((t) => [t.id, t]))('track %s', (_id, def) => {
   const tr = new TrackModel(def);
-  const line = computeRacingLine(tr);
+  const line = computeRacingLine(tr, { spec: KART_SPECS.stage2 });
 
   it('centreline length matches the published length', () => {
     expect(Math.abs(tr.length - def.lengthM)).toBeLessThan(def.lengthM * 0.01);
@@ -25,7 +25,8 @@ describe.each(TRACKS.map((t) => [t.id, t]))('track %s', (_id, def) => {
   });
 
   it('keeps the racing line inside track limits', () => {
-    for (let i = 0; i < tr.n; i++) expect(Math.abs(line.offset[i])).toBeLessThanOrEqual(tr.halfWidth - 0.99);
+    // 0.75 m margin from the edge (inside wheels may touch the kerb), small spline overshoot allowed.
+    for (let i = 0; i < tr.n; i++) expect(Math.abs(line.offset[i])).toBeLessThanOrEqual(tr.halfWidth - 0.7);
   });
 
   it('projects points back onto the centreline', () => {
@@ -49,10 +50,15 @@ describe.each(TRACKS.map((t) => [t.id, t]))('track %s', (_id, def) => {
     expect(tr.drs.length).toBeGreaterThan(0);
   });
 
+  it('lap-time optimisation beats the minimum-curvature line', () => {
+    const base = speedProfile(computeRacingLine(tr), KART_SPECS.stage2).lapTime;
+    expect(speedProfile(line, KART_SPECS.stage2).lapTime).toBeLessThan(base);
+  });
+
   it('produces plausible ideal lap times and brake points', () => {
     for (const k of Object.keys(KART_SPECS)) {
       const p = speedProfile(line, KART_SPECS[k]);
-      expect(p.lapTime).toBeGreaterThan(def.targets[k] * 0.85);
+      expect(p.lapTime).toBeGreaterThan(def.targets[k] * 0.85); // ideal is faster than Pro AI
       expect(p.lapTime).toBeLessThan(def.targets[k] * 1.1);
       expect(brakePoints(tr, p).length).toBeGreaterThan(3);
     }

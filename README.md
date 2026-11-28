@@ -47,10 +47,16 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
   Play/pause, scrub, slow motion, follow any kart, and switch between TV and onboard cameras.
 - **TV cameras**: elevated trackside cameras that zoom to follow the kart. Available live
   (it is the fourth camera on Y / C) and in replays.
+- **Time of day** is set from the main menu (Day / Night).
 - **Damage (optional)**: impacts bend the steering (the kart pulls to one side), cost front
   grip and engine power, show on the kart, and make it smoke when damage is heavy.
 
 ## Learning aids
+
+- The optimal line is optimised for lap time: a minimum-curvature line refined by coordinate
+  descent against the kart's braking and traction limits.
+  - It takes late apexes and uses the full exit width.
+  - The AI laps about 4 s faster on it than on a pure minimum-curvature line.
 
 - Optimal line with three modes, cycled with LB / L (default set in Settings):
   - Dynamic: the next 90 m of the line, coloured by your speed (green accelerate, yellow lift, red brake).
@@ -67,14 +73,14 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
 | Action | Controller | Keyboard |
 |---|---|---|
 | Throttle / Brake | RT / LT | W ↑ / S ↓ Space |
+| Reverse (hold brake once stopped) | LT | S / ↓ |
 | Steer | Left stick | A D / ← → |
 | Push-to-pass (race, DRS zone) | A (hold) | E / Shift |
 | Look back | B (hold) | Q |
 | Camera (chase / first person / bumper / TV) | Y | C |
 | Reset to track | X | R |
 | Optimal line mode / Ghost | LB / RB | L / G |
-| Day / night | Select | N |
-| Pause | Start | P / Esc |
+| Pause / resume | Start | P / Esc |
 
 Pair the 8BitDo Ultimate 2 in XInput mode (its default on PC/Mac). Chrome supports rumble.
 
