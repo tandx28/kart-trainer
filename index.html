@@ -28,6 +28,44 @@
       <div class="panel right info"></div>
     </section>
 
+    <section id="menu-start" class="screen menu">
+      <div class="panel left">
+        <h1>Start Race</h1>
+        <p class="desc">Choose how you want to drive.</p>
+        <div class="list"></div>
+      </div>
+      <div class="panel right info"></div>
+    </section>
+
+    <section id="menu-welcome" class="screen menu dim">
+      <div class="panel center">
+        <h1>Welcome to Kart Trainer</h1>
+        <p>New here? A two-minute tutorial teaches the controls, the optimal line and the braking markers. You can skip it now and play it later from the main menu.</p>
+        <div class="list"></div>
+      </div>
+    </section>
+
+    <section id="menu-online" class="screen menu">
+      <div class="panel left">
+        <h1>Online Multiplayer</h1>
+        <p class="desc">Host a race and share the code with friends, or join a friend's race with their code. Peer-to-peer: players you race with can see your IP address.</p>
+        <label class="field"><span>Your name</span><input id="mp-name" maxlength="16" autocomplete="off" spellcheck="false" /></label>
+        <label class="field"><span>Race code</span><input id="mp-code" maxlength="6" autocomplete="off" spellcheck="false" placeholder="ABC123" /></label>
+        <p class="mp-status" aria-live="polite"></p>
+        <div class="list"></div>
+      </div>
+    </section>
+
+    <section id="menu-lobby" class="screen menu">
+      <div class="panel left">
+        <h1>Lobby</h1>
+        <div class="code-box"><span>Race code</span><b id="lobby-code">------</b></div>
+        <p class="mp-status" aria-live="polite"></p>
+        <div class="list"></div>
+      </div>
+      <div class="panel right info"><div class="kicker">Drivers</div><ol id="lobby-players" class="players"></ol></div>
+    </section>
+
     <section id="menu-setup" class="screen menu">
       <div class="panel left">
         <h1>Setup</h1>
@@ -115,6 +153,7 @@
         <div class="kv"><span>TARGET</span><b id="hud-target">—</b></div>
         <div id="hud-fps" class="fps"></div>
       </div>
+      <div id="tut" class="tut"><div class="tut-step"></div><div class="tut-text"></div><div class="tut-hint">A / Enter: next · Pause menu: skip tutorial</div></div>
       <div id="hud-callout" class="callout"><b id="hud-callout-name"></b><span id="hud-callout-tip"></span></div>
       <div id="hud-msg"></div>
       <div class="bl"><canvas id="hud-map" width="220" height="220"></canvas><div id="hud-aids" class="aids"></div></div>

@@ -49,6 +49,9 @@ export class Input {
     this.lastDevice = 'keyboard';
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
+      // Typing in a text field (name / race code) must not drive the kart or the menus.
+      const tag = e.target?.tagName;
+      if ((tag === 'INPUT' || tag === 'TEXTAREA') && e.code !== 'Escape' && e.code !== 'Enter') return;
       this.keys.add(e.code);
       this.tapped.add(e.code);
       this.lastDevice = 'keyboard';
@@ -94,8 +97,9 @@ export class Input {
       for (const [a, idx] of Object.entries(PAD_ACTIONS)) if (idx.some((i) => gp.buttons[i]?.pressed)) now.add(a);
       const lx = gp.axes[0] ?? 0, ly = gp.axes[1] ?? 0;
       padSteer = this._shape(lx);
-      padThrottle = this._trigger(gp, 'R');
-      padBrake = this._trigger(gp, 'L');
+      const tdz = (v) => (v < 0.04 ? 0 : (v - 0.04) / 0.96);
+      padThrottle = tdz(this._trigger(gp, 'R'));
+      padBrake = tdz(this._trigger(gp, 'L'));
       // Stick acts as menu d-pad.
       if (ly < -0.6) now.add('up'); if (ly > 0.6) now.add('down');
       if (lx < -0.6) now.add('stickLeft'); if (lx > 0.6) now.add('stickRight');

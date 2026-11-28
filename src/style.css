@@ -130,3 +130,28 @@ table.controls td:first-child { font-family: var(--font); }
 .r-track { height: 5px; background: rgba(255,255,255,0.12); border-radius: 3px; overflow: hidden; }
 .r-fill { height: 100%; width: 0; background: var(--accent); }
 .r-help { color: var(--muted); font-size: 12px; }
+
+/* Button roles */
+.item.back { color: var(--muted); border: 1px dashed rgba(255,255,255,0.22); margin-top: 6px; justify-content: flex-start; gap: 8px; }
+.item.back::before { content: '◀'; font-size: 12px; opacity: 0.8; }
+.item.back.focused { color: var(--ink); background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.6); }
+.item.danger { color: #ff7a7a; border: 1px solid rgba(255,77,79,0.45); margin-top: 6px; }
+.item.danger.focused { background: rgba(255,77,79,0.18); border-color: var(--red); color: #fff; }
+.item.save { background: rgba(43,212,107,0.14); border: 1px solid rgba(43,212,107,0.5); color: var(--accent); justify-content: center; font-weight: 700; }
+.item.save.focused { background: var(--accent); color: #06210f; }
+.item.nav::after { content: '▸'; color: var(--muted); }
+.item.nav.focused::after { color: var(--accent); }
+.field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 13px; color: var(--muted); }
+.field input { all: unset; background: rgba(255,255,255,0.06); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; color: var(--ink); font-size: 17px; font-family: var(--mono); letter-spacing: 0.06em; }
+.field input:focus { border-color: var(--accent); }
+.mp-status { min-height: 1.4em; color: var(--amber) !important; font-size: 14px; }
+.code-box { display: flex; align-items: baseline; gap: 14px; margin: 10px 0; }
+.code-box span { color: var(--muted); font-size: 13px; }
+.code-box b { font-family: var(--mono); font-size: 40px; letter-spacing: 0.2em; color: var(--accent); }
+.players { margin: 8px 0 0; padding-left: 22px; font-size: 16px; line-height: 1.8; }
+/* Tutorial */
+.tut { position: absolute; top: 96px; left: 50%; transform: translateX(-50%); width: min(620px, 90vw); background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; padding: 14px 18px; display: none; }
+.tut.show { display: block; }
+.tut-step { color: var(--accent); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; }
+.tut-text { font-size: 18px; margin: 6px 0 8px; line-height: 1.45; }
+.tut-hint { color: var(--muted); font-size: 12px; }

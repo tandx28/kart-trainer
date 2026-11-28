@@ -3,10 +3,10 @@
 // and tier-dependent mistakes.
 
 export const AI_TIERS = {
-  rookie: { id: 'rookie', name: 'Rookie', grip: 0.76, top: 0.93, brakeErr: 4.0, steerNoise: 0.05, mistakeRate: 0.12, aggression: 0.2 },
-  club: { id: 'club', name: 'Club', grip: 0.87, top: 0.97, brakeErr: 2.2, steerNoise: 0.03, mistakeRate: 0.06, aggression: 0.45 },
+  rookie: { id: 'rookie', name: 'Rookie', grip: 0.64, top: 0.86, brakeErr: 6.0, steerNoise: 0.07, mistakeRate: 0.16, aggression: 0.1 },
+  club: { id: 'club', name: 'Club', grip: 0.8, top: 0.94, brakeErr: 3.0, steerNoise: 0.035, mistakeRate: 0.07, aggression: 0.4 },
   pro: { id: 'pro', name: 'Pro', grip: 0.975, top: 1, brakeErr: 0.9, steerNoise: 0.012, mistakeRate: 0.02, aggression: 0.7 },
-  alien: { id: 'alien', name: 'Alien', grip: 1.03, top: 1, brakeErr: 0.3, steerNoise: 0.005, mistakeRate: 0.005, aggression: 0.9 },
+  alien: { id: 'alien', name: 'Alien', grip: 1.05, top: 1.03, brakeErr: 0.2, steerNoise: 0.004, mistakeRate: 0.003, aggression: 0.95 },
   tour: { id: 'tour', name: 'Tour', grip: 0.6, top: 0.7, brakeErr: 0, steerNoise: 0, mistakeRate: 0, aggression: 0 },
 };
 
@@ -105,6 +105,23 @@ export class AIDriver {
     else if (err > -0.3) throttle = Math.max(0, 0.55 + err * 2);
     else brake = Math.min(1, -err * 0.9);
     if (k.slide > 0.6) throttle *= 0.5;
+
+    // Recovery: stuck (e.g. nosed into the tyres after a spin) -> reverse out with opposite
+    // lock; if that fails for several seconds the marshals put the kart back on track.
+    if (this.recover > 0) {
+      this.recover -= dt;
+      k.drsActive = false;
+      k.setInputs(0, 0, -Math.sign(steer || 1), 1);
+      return;
+    }
+    if (u < 0.8 && w.phase !== 'grid') this.stuckT = (this.stuckT || 0) + dt; else this.stuckT = 0;
+    if (this.stuckT > 1.4) {
+      this.stuckN = (this.stuckN || 0) + 1;
+      this.stuckT = 0;
+      if (this.stuckN > 3) { w.resetKartToTrack(k); this.stuckN = 0; }
+      else { this.recover = 1.2; return; }
+    }
+    if (u > 4) this.stuckN = 0;
 
     // DRS: within a zone and under one second behind someone.
     k.drsActive = w.drsEnabled && tr.inDRS(st.proj.s) && !!ahead && ahead.gap / Math.max(1, u) < 1.0;

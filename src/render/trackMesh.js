@@ -180,31 +180,12 @@ export function buildCircuit(track, opts = {}) {
   // sidewalls and the open bead hole), slightly offset and rotated so stacks look hand-
   // placed. Shared by every instance; per-instance colour gives painted rows.
   const stackGeo = tyreStackGeometry();
-  const stackMat = new THREE.MeshStandardMaterial({ map: TX.barrierTyre(), roughness: 0.88, metalness: 0, color: 0xffffff });
-  const positions = [];
-  const seen = new Set();
-  const outer = []; // outer perimeter points (for fences/lights)
-  for (let i = 0; i < track.n; i += 1) {
-    for (const side of [-1, 1]) {
-      const clear = side > 0 ? track.clearR[i] : track.clearL[i];
-      const d = side * (hw + clear + 0.3);
-      const x = track.x[i] + track.nx[i] * d, z = track.z[i] + track.nz[i] * d;
-      const key = Math.round(x / 0.6) + ',' + Math.round(z / 0.6);
-      if (seen.has(key)) continue;
-      // Skip if this spot is inside the drivable area of another section.
-      let bad = false;
-      seen.add(key);
-      if (clear < 1.0) {
-        // Tight gap between sections: a single shared wall, avoid doubling.
-        const nb = Math.round(x / 1.2) + ':' + Math.round(z / 1.2);
-        if (seen.has(nb)) bad = true; else seen.add(nb);
-      }
-      if (!bad) {
-        positions.push([x, z, i]);
-        if (clear >= (track.def.runoffM ?? 9) - 0.01 && i % 2 === 0) outer.push({ i, side, x, z });
-      }
-    }
-  }
+  const stackMat = new THREE.MeshStandardMaterial({ map: TX.barrierTyre(), roughness: 0.88, metalness: 0, color: 0xffffff, side: THREE.DoubleSide });
+  // Stack positions come from the track model so the visible tyres are exactly the
+  // physics colliders.
+  const positions = track.stacks.map((st) => [st.x, st.z, st.i]);
+  const outer = track.stacks.filter((st) => st.clear >= (track.def.runoffM ?? 9) - 0.01 && st.i % 2 === 0)
+    .map((st) => ({ i: st.i, side: st.side, x: st.x, z: st.z }));
   const stacks = new THREE.InstancedMesh(stackGeo, stackMat, positions.length);
   const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), pv = new THREE.Vector3();
   const colA = new THREE.Color(0x121213), colRed = new THREE.Color(0xa81c1c), colBlue = new THREE.Color(0x1d3f9a), colWhite = new THREE.Color(0xd8d8d8);
@@ -330,7 +311,8 @@ function tyreStackGeometry() {
   const prof = [];
   const rIn = 0.17, rOut = 0.29, h = 0.2;
   // Cross-section of a car tyre: bead -> sidewall -> rounded shoulder -> tread and back.
-  prof.push([rIn, -h * 0.42], [rIn + 0.02, -h * 0.5], [rOut - 0.035, -h * 0.5], [rOut - 0.008, -h * 0.4], [rOut, -h * 0.2], [rOut, h * 0.2], [rOut - 0.008, h * 0.4], [rOut - 0.035, h * 0.5], [rIn + 0.02, h * 0.5], [rIn, h * 0.42]);
+  // Closed loop (bead/inner wall included) so the tyre is a solid ring, not a hollow shell.
+  prof.push([rIn, -h * 0.42], [rIn + 0.02, -h * 0.5], [rOut - 0.035, -h * 0.5], [rOut - 0.008, -h * 0.4], [rOut, -h * 0.2], [rOut, h * 0.2], [rOut - 0.008, h * 0.4], [rOut - 0.035, h * 0.5], [rIn + 0.02, h * 0.5], [rIn, h * 0.42], [rIn, -h * 0.42]);
   const geos = [];
   for (let t = 0; t < 3; t++) {
     const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 14);

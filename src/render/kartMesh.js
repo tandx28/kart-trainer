@@ -359,7 +359,7 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
 
   // ---- Aluminium floor plate between the nose and the seat ----
   const floor = new THREE.Mesh(new THREE.BoxGeometry(fx - rx + 0.25, 0.008, halfIn * 2 - 0.04), floorMat);
-  floor.position.set((fx + rx) / 2 + 0.08, y0 + 0.012, 0); body.add(floor);
+  floor.position.set((fx + rx) / 2 + 0.08, y0 + 0.024, 0); body.add(floor);
 
   // ---- Tubular bumper cage (two levels, outboard of the wheels) ----
   const xf = fx + 0.62, xr = rx - 0.42, zc = W / 2 + 0.24, r1 = 0.019;
@@ -400,7 +400,7 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
     // Raised corner fins at the outside of the fairing.
     const finGeo = extrudeProfile([[0, 0], [0.24, 0], [0.18, 0.12], [0.02, 0.17]], 0.07, 0.015);
     projectUV(finGeo, 'x', 'y');
-    const fin = new THREE.Mesh(finGeo, mainMat); fin.position.set(fx + 0.3, 0.08, s * (noseW / 2 - 0.02)); fin.rotation.x = s * 0.18; nose.add(fin);
+    const fin = new THREE.Mesh(finGeo, mainMat); fin.position.set(fx + 0.3, 0.08, s * (noseW / 2 + 0.015)); fin.rotation.x = s * 0.18; nose.add(fin);
   }
   // Central "shark-fin" spine from the fairing up to the steering column, number plate on top.
   const spineGeo = extrudeProfile([[0, 0], [0.42, 0], [0.42, 0.1], [0.16, 0.32], [0.02, 0.4], [-0.06, 0.36]], 0.16, 0.03);
@@ -441,10 +441,10 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
   // that shows the red engine, and a fuel tank on the left.
   const deckW = hw - 0.12 + 0.02; // from the left pod to just right of centre
   const deckGeo = extrudeProfile([[0, 0], [0.36, 0], [0.36, 0.14], [0.24, 0.22], [0.0, 0.2]], deckW, 0.025);
-  const deck = new THREE.Mesh(deckGeo, M.plastic); deck.position.set(rx - 0.36, 0.16, -deckW / 2 + 0.02); body.add(deck);
+  const deck = new THREE.Mesh(deckGeo, M.plastic); deck.position.set(rx - 0.31, 0.16, -deckW / 2 + 0.02); body.add(deck);
   // Rear panel in the livery colour across the back.
-  const rearPanel = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.16, hw * 2 - 0.3, 2, 0.012), mainMat);
-  rearPanel.position.set(rx - 0.37, 0.22, 0); body.add(rearPanel);
+  const rearPanel = new THREE.Mesh(new RoundedBoxGeometry(0.025, 0.15, hw * 2 - 0.36, 2, 0.01), mainMat);
+  rearPanel.position.set(rx - 0.405, 0.24, 0); body.add(rearPanel);
   const tankBox = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.1, 0.14, 2, 0.03), M.plastic); tankBox.position.set(rx - 0.2, 0.42, -0.3); body.add(tankBox);
   const tankCap = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.02, 12), M.darkMetal); tankCap.position.set(rx - 0.2, 0.48, -0.3); body.add(tankCap);
 
@@ -472,7 +472,7 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
     // 4-point harness straps over the seat back.
     for (const s of [-1, 1]) {
       const strap = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.42, 0.045), strapMat);
-      strap.position.set(sx - 0.2, 0.46, sz + s * 0.08); strap.rotation.z = 0.28; body.add(strap);
+      strap.position.set(sx - 0.175, 0.46, sz + s * 0.08); strap.rotation.z = 0.28; body.add(strap);
     }
     const st = buildSteering(sx, sz, V(fx - 0.12, 0.2, sz), M, accentMat);
     body.add(st.rig, st.column);

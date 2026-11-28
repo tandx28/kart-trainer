@@ -81,7 +81,7 @@ export class Menu {
     if (!it.length) return;
     this.focus = ((this.focus % it.length) + it.length) % it.length;
     it.forEach((e, i) => e.classList.toggle('focused', i === this.focus));
-    if (this.current) this.current.focus = this.focus;
+    if (this.current) { this.current.focus = this.focus; this.current.onFocus?.(it[this.focus]); }
   }
 
   _activate(t) {

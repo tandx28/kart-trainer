@@ -1,7 +1,7 @@
 // Simulation world: track, racing line, karts, AI, surfaces, barriers, kart-to-kart
 // collisions and timing. Runs at a fixed step and has no rendering dependency, so the
 // same code runs in the browser and in headless tests.
-import { TrackModel } from '../track/trackModel.js';
+import { TrackModel, STACK_R } from '../track/trackModel.js';
 import { computeRacingLine, speedProfile, brakePoints } from '../track/racingLine.js';
 import { Kart } from '../physics/kart.js';
 import { KART_SPECS } from '../physics/kartSpecs.js';
@@ -141,6 +141,7 @@ export class World {
     const tr = this.track;
     for (const k of this.karts) {
       const st = k.state;
+      if (k.remote) continue; // online opponents are driven by network state
       if (this.phase === 'grid') { k.setInputs(0, 1, k.steer); }
       const surf = this.surfaceAt(k);
       st.surface = surf;
@@ -151,94 +152,120 @@ export class World {
       this._barrier(k);
     }
     this._kartCollisions();
-    for (const k of this.karts) this._timing(k);
-  }
-
-  _kartCircles(k, out) {
-    const ch = Math.cos(k.h), sh = Math.sin(k.h);
-    const off = k.spec.length * 0.28, r = k.spec.width * 0.5;
-    out[0] = k.x + ch * off; out[1] = k.z + sh * off;
-    out[2] = k.x - ch * off; out[3] = k.z - sh * off;
-    out[4] = r;
-    return out;
-  }
-
-  _barrier(k) {
-    const tr = this.track, st = k.state;
-    const c = this._kartCircles(k, (this._tmpC ||= new Float64Array(5)));
-    const tmp = (this._tmpP ||= {});
-    for (let e = 0; e < 2; e++) {
-      const cx = c[e * 2], cz = c[e * 2 + 1], r = c[4];
-      tr.project(cx, cz, st.proj.i, tmp);
-      const i = tmp.i;
-      const limR = tr.halfWidth + tr.clearR[i] - r;
-      const limL = -(tr.halfWidth + tr.clearL[i] - r);
-      let pen = 0, nx = 0, nz = 0;
-      if (tmp.d > limR) { pen = tmp.d - limR; nx = -tr.nx[i]; nz = -tr.nz[i]; }
-      else if (tmp.d < limL) { pen = limL - tmp.d; nx = tr.nx[i]; nz = tr.nz[i]; }
-      if (pen <= 0) continue;
-      k.x += nx * pen; k.z += nz * pen;
-      const vel = k.worldVelocity((this._tmpV ||= {}));
-      // Velocity of the contact point includes rotation.
-      const rx = cx - k.x, rz = cz - k.z;
-      const pvx = vel.x - k.r * rz, pvz = vel.z + k.r * rx;
-      const vn = pvx * nx + pvz * nz;
-      if (vn < 0) {
-        const e2 = 0.3; // tyre walls absorb most of the impact
-        const rn = rx * nz - rz * nx;
-        const denom = 1 / k.spec.mass + (rn * rn) / k.Iz;
-        const j = (-(1 + e2) * vn) / denom;
-        k.applyImpulse(nx * j, nz * j, cx, cz);
-        // Scrub speed along the wall.
-        const v2 = k.worldVelocity(vel);
-        const tx = -nz, tz = nx;
-        const vt = v2.x * tx + v2.z * tz;
-        k.setWorldVelocity(v2.x - tx * vt * 0.12, v2.z - tz * vt * 0.12);
-        this._impact(k, -vn, nx, nz, 'barrier', e === 0 ? 'front' : 'rear', null, cx - nx * r, cz - nz * r);
+    for (const k of this.karts) {
+      if (!k.remote) { this._timing(k); continue; }
+      // Remote karts report their own laps and finish; mirror them into the classification.
+      if (k.state.finished && !this.finishOrder.includes(k.id)) {
+        this.finishOrder.push(k.id);
+        if (this.finishOrder.length === this.karts.length) this.phase = 'finished';
       }
     }
   }
 
+  // Kart hitbox = the tubular bumper rim: a rounded rectangle covered by six circles.
+  _kartCircles(k, out) {
+    const ch = Math.cos(k.h), sh = Math.sin(k.h), pts = k.hitPts;
+    for (let c = 0; c < pts.length; c++) {
+      const [lx, lz] = pts[c];
+      out[c * 2] = k.x + lx * ch - lz * sh;
+      out[c * 2 + 1] = k.z + lx * sh + lz * ch;
+    }
+    return out;
+  }
+
+  // Resolve a circle (world cx, cz, radius r) of kart k against a contact normal.
+  _resolve(k, cx, cz, r, nx, nz, pen, e, scrub) {
+    k.x += nx * pen; k.z += nz * pen;
+    const vel = k.worldVelocity((this._tmpV ||= {}));
+    const rx = cx - k.x, rz = cz - k.z;
+    const pvx = vel.x - k.r * rz, pvz = vel.z + k.r * rx;
+    const vn = pvx * nx + pvz * nz;
+    if (vn >= 0) return 0;
+    const rn = rx * nz - rz * nx;
+    const j = (-(1 + e) * vn) / (1 / k.spec.mass + (rn * rn) / k.Iz);
+    k.applyImpulse(nx * j, nz * j, cx, cz);
+    const v2 = k.worldVelocity(vel);
+    const tx = -nz, tz = nx, vt = v2.x * tx + v2.z * tz;
+    k.setWorldVelocity(v2.x - tx * vt * scrub, v2.z - tz * vt * scrub);
+    return -vn;
+  }
+
+  _barrier(k) {
+    const tr = this.track, st = k.state, R = STACK_R;
+    const c = this._kartCircles(k, (this._tmpC ||= new Float64Array(12)));
+    const r = k.hitR, stacks = tr.stacks, grid = tr.stackGrid;
+    let hit = null;
+    for (let e = 0; e < 6; e++) {
+      const cx = c[e * 2], cz = c[e * 2 + 1];
+      const gx = Math.floor(cx / 2), gz = Math.floor(cz / 2);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+        const cell = grid.get((gx + a) + ',' + (gz + b));
+        if (!cell) continue;
+        for (const si of cell) {
+          const s = stacks[si];
+          let dx = cx - s.x, dz = cz - s.z;
+          const d2 = dx * dx + dz * dz, minD = r + R;
+          if (d2 >= minD * minD || d2 < 1e-9) continue;
+          const d = Math.sqrt(d2);
+          dx /= d; dz /= d;
+          // The tyre walls absorb most of the energy (low restitution) and scrub speed.
+          const vn = this._resolve(k, cx, cz, r, dx, dz, minD - d, 0.25, 0.1);
+          if (vn > 0 && (!hit || vn > hit.vn)) hit = { vn, nx: dx, nz: dz, x: s.x + dx * R, z: s.z + dz * R, zone: e < 2 ? 'rear' : e > 3 ? 'front' : dz * Math.cos(k.h) - dx * Math.sin(k.h) > 0 ? 'left' : 'right' };
+        }
+      }
+    }
+    // Safety net behind the tyres (never visible): stops a kart escaping through a gap.
+    const tmp = (this._tmpP ||= {});
+    tr.project(k.x, k.z, st.proj.i, tmp);
+    const i = tmp.i, limR = tr.halfWidth + tr.clearR[i] + 1.4, limL = -(tr.halfWidth + tr.clearL[i] + 1.4);
+    if (tmp.d > limR) this._resolve(k, k.x, k.z, 0, -tr.nx[i], -tr.nz[i], tmp.d - limR, 0.2, 0.2);
+    else if (tmp.d < limL) this._resolve(k, k.x, k.z, 0, tr.nx[i], tr.nz[i], limL - tmp.d, 0.2, 0.2);
+    if (hit) this._impact(k, hit.vn, hit.nx, hit.nz, 'barrier', hit.zone, null, hit.x, hit.z);
+  }
+
   _kartCollisions() {
     const ks = this.karts, nK = ks.length;
-    const a = new Float64Array(5), b = new Float64Array(5);
+    const a = (this._ca ||= new Float64Array(12)), b = (this._cb ||= new Float64Array(12));
     for (let p = 0; p < nK; p++) {
       for (let q = p + 1; q < nK; q++) {
         const A = ks[p], B = ks[q];
-        if ((A.x - B.x) ** 2 + (A.z - B.z) ** 2 > 16) continue;
+        if (A.ghostOnly || B.ghostOnly) continue;
+        if ((A.x - B.x) ** 2 + (A.z - B.z) ** 2 > 12) continue;
         this._kartCircles(A, a); this._kartCircles(B, b);
-        for (let ea = 0; ea < 2; ea++) for (let eb = 0; eb < 2; eb++) {
+        let best = null;
+        for (let ea = 0; ea < 6; ea++) for (let eb = 0; eb < 6; eb++) {
           const ax = a[ea * 2], az = a[ea * 2 + 1], bx = b[eb * 2], bz = b[eb * 2 + 1];
-          let dx = bx - ax, dz = bz - az;
-          const dist = Math.hypot(dx, dz), minD = a[4] + b[4];
-          if (dist >= minD || dist < 1e-6) continue;
-          dx /= dist; dz /= dist;
-          const pen = minD - dist;
-          const ma = A.spec.mass, mb = B.spec.mass;
-          const wa = mb / (ma + mb), wb = ma / (ma + mb);
-          A.x -= dx * pen * wa; A.z -= dz * pen * wa;
-          B.x += dx * pen * wb; B.z += dz * pen * wb;
-          const cx = (ax + bx) / 2, cz = (az + bz) / 2;
-          const va = A.worldVelocity({}), vb = B.worldVelocity({});
-          const rax = cx - A.x, raz = cz - A.z, rbx = cx - B.x, rbz = cz - B.z;
-          const pva = { x: va.x - A.r * raz, z: va.z + A.r * rax };
-          const pvb = { x: vb.x - B.r * rbz, z: vb.z + B.r * rbx };
-          const vrel = (pvb.x - pva.x) * dx + (pvb.z - pva.z) * dz;
-          if (vrel >= 0) continue;
-          const e = 0.35;
-          const rna = rax * dz - raz * dx, rnb = rbx * dz - rbz * dx;
-          const denom = 1 / ma + 1 / mb + (rna * rna) / A.Iz + (rnb * rnb) / B.Iz;
-          const j = (-(1 + e) * vrel) / denom;
-          A.applyImpulse(-dx * j, -dz * j, cx, cz);
-          B.applyImpulse(dx * j, dz * j, cx, cz);
-          const zone = (k, px, pz) => {
-            const ch = Math.cos(k.h), sh = Math.sin(k.h);
-            const lx = (px - k.x) * ch + (pz - k.z) * sh, ly = -(px - k.x) * sh + (pz - k.z) * ch;
-            return Math.abs(lx) > Math.abs(ly) * 1.2 ? (lx > 0 ? 'front' : 'rear') : ly > 0 ? 'right' : 'left';
-          };
-          this._impact(A, -vrel, -dx, -dz, 'kart', zone(A, cx, cz), B);
-          this._impact(B, -vrel, dx, dz, 'kart', zone(B, cx, cz), A);
+          const dx = bx - ax, dz = bz - az, minD = A.hitR + B.hitR;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= minD * minD || d2 < 1e-9) continue;
+          const pen = minD - Math.sqrt(d2);
+          if (!best || pen > best.pen) best = { pen, ax, az, bx, bz, dx, dz };
         }
+        if (!best) continue;
+        // Resolve the deepest contact pair (avoids multi-impulse jitter between rims).
+        const dist = Math.hypot(best.dx, best.dz), dx = best.dx / dist, dz = best.dz / dist;
+        if (A.remote && B.remote) continue;
+        const ima = A.remote ? 0 : 1 / A.spec.mass, imb = B.remote ? 0 : 1 / B.spec.mass;
+        const wa = ima / (ima + imb), wb = imb / (ima + imb);
+        A.x -= dx * best.pen * wa; A.z -= dz * best.pen * wa;
+        B.x += dx * best.pen * wb; B.z += dz * best.pen * wb;
+        const cx = (best.ax + best.bx) / 2, cz = (best.az + best.bz) / 2;
+        const va = A.worldVelocity({}), vb = B.worldVelocity({});
+        const rax = cx - A.x, raz = cz - A.z, rbx = cx - B.x, rbz = cz - B.z;
+        const vrel = ((vb.x - B.r * rbz) - (va.x - A.r * raz)) * dx + ((vb.z + B.r * rbx) - (va.z + A.r * rax)) * dz;
+        if (vrel >= 0) continue;
+        const e = 0.35;
+        const rna = rax * dz - raz * dx, rnb = rbx * dz - rbz * dx;
+        const j = (-(1 + e) * vrel) / (ima + imb + (A.remote ? 0 : (rna * rna) / A.Iz) + (B.remote ? 0 : (rnb * rnb) / B.Iz));
+        if (!A.remote) A.applyImpulse(-dx * j, -dz * j, cx, cz);
+        if (!B.remote) B.applyImpulse(dx * j, dz * j, cx, cz);
+        const zone = (k, px, pz) => {
+          const ch = Math.cos(k.h), sh = Math.sin(k.h);
+          const lx = (px - k.x) * ch + (pz - k.z) * sh, ly = -(px - k.x) * sh + (pz - k.z) * ch;
+          return Math.abs(lx) > Math.abs(ly) * 1.2 ? (lx > 0 ? 'front' : 'rear') : ly > 0 ? 'right' : 'left';
+        };
+        this._impact(A, -vrel, -dx, -dz, 'kart', zone(A, cx, cz), B, cx, cz);
+        this._impact(B, -vrel, dx, dz, 'kart', zone(B, cx, cz), A, cx, cz);
       }
     }
   }

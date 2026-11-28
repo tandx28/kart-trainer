@@ -69,8 +69,8 @@ export class GameRenderer {
   _setupLights() {
     const sun = (this.sun = new THREE.DirectionalLight(0xfff1dc, 3.0));
     sun.castShadow = true;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.03;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.045; // avoids shadow acne on the small kart parts
     const sc = sun.shadow.camera;
     sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 400;
     this.scene.add(sun, sun.target);
@@ -486,6 +486,10 @@ export class GameRenderer {
   barrierHit(x, z, nx, nz, speed, isPlayer) {
     const b = this.circuit?.barrier;
     if (!b || speed < 0.8) return;
+    // Scraping along a wall fires contacts every physics step; animate at most ~10x/s.
+    const now = performance.now();
+    if (now - (this._lastHitT || 0) < 100 && speed < (this._lastHitV || 0) * 1.5) return;
+    this._lastHitT = now; this._lastHitV = speed;
     this._bAnim ||= new Map();
     const cx = Math.floor(x / 2), cz = Math.floor(z / 2);
     const mag = Math.min(2.2, speed * 0.16);
@@ -498,9 +502,7 @@ export class GameRenderer {
         const a = this._bAnim.get(k) || { ox: 0, oz: 0, vx: 0, vz: 0, rx: 0, rz: 0, tilt: 0, vt: 0 };
         a.vx -= nx * mag * f; a.vz -= nz * mag * f;
         a.vt += mag * f * 2.2;
-        // Part of the push is permanent: the stack slides back a little and stays there.
-        a.rx = Math.max(-0.35, Math.min(0.35, a.rx - nx * mag * f * 0.08));
-        a.rz = Math.max(-0.35, Math.min(0.35, a.rz - nz * mag * f * 0.08));
+        // Stacks spring back to their place so the visible tyres always match the collider.
         a.dx = -nx; a.dz = -nz;
         this._bAnim.set(k, a);
         b.dirty = true;
@@ -509,10 +511,16 @@ export class GameRenderer {
     // Rubber dust from the impact.
     const n = Math.min(4, 1 + Math.floor(speed / 3));
     for (let i = 0; i < n; i++) this._puff(x + (Math.random() - 0.5) * 0.6, z + (Math.random() - 0.5) * 0.6, { worldVelocity: () => ({ x: -nx * 2, z: -nz * 2 }) }, 0x5b5348);
-    if (isPlayer) this.shakeCamera(Math.min(0.09, speed * 0.012));
+    if (isPlayer && speed > 2.5) this.shakeCamera(Math.min(0.08, speed * 0.01));
   }
 
-  shakeCamera(amount) { this._shake = Math.max(this._shake || 0, amount); }
+  shakeCamera(amount) {
+    // Rate-limited: a kart scraping along a wall shouldn't shake the view every frame.
+    const now = performance.now();
+    if (now - (this._shakeT || 0) < 350 && amount < (this._shake || 0) * 2) return;
+    this._shakeT = now;
+    this._shake = Math.max(this._shake || 0, amount);
+  }
 
   _updateBarriers(dt) {
     if (!this._bAnim || !this._bAnim.size || !this.circuit?.barrier) return;
@@ -620,18 +628,23 @@ export class GameRenderer {
     const rxv = -fz, rzv = fx;
     const back = lookBack ? -1 : 1;
     if (mode === 'chase') {
-      // Spring-follow on velocity heading for a natural chase cam.
+      // Spring-follow: heading blends towards the travel direction only at speed (at a
+      // standstill or when pinned against a wall the velocity direction is noise), and the
+      // camera position/target are smoothed so contact jitter never reaches the view.
       const vel = k.worldVelocity({});
       const sp = Math.hypot(vel.x, vel.z);
-      const velYaw = sp > 2 ? Math.atan2(vel.z, vel.x) : yaw;
-      let target = lookBack ? yaw + Math.PI : yaw * 0.6 + velYaw * 0.4;
-      if (Math.abs(yaw - velYaw) > Math.PI) target = yaw;
-      if (!cs.init) { cs.yaw = target; cs.init = true; }
+      const w = Math.max(0, Math.min(1, (sp - 3) / 5)) * (k.u > 0 ? 1 : 0);
+      const velYaw = Math.atan2(vel.z, vel.x);
+      let dv = velYaw - yaw; while (dv > Math.PI) dv -= 2 * Math.PI; while (dv < -Math.PI) dv += 2 * Math.PI;
+      const target = lookBack ? yaw + Math.PI : yaw + dv * 0.4 * w;
+      if (!cs.init) { cs.yaw = target; cs.init = true; cs.pos.set(obj.position.x, 0, obj.position.z); }
       let d = target - cs.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-      cs.yaw += d * Math.min(1, dt * (lookBack ? 20 : 6));
+      cs.yaw += d * Math.min(1, dt * (lookBack ? 20 : 5));
+      cs.pos.x += (obj.position.x - cs.pos.x) * Math.min(1, dt * 18);
+      cs.pos.z += (obj.position.z - cs.pos.z) * Math.min(1, dt * 18);
       const dist = 4.0 + sp * 0.03, hgt = 1.55;
-      cam.position.set(obj.position.x - Math.cos(cs.yaw) * dist, hgt, obj.position.z - Math.sin(cs.yaw) * dist);
-      cam.lookAt(obj.position.x + Math.cos(cs.yaw) * 2.5, 0.55, obj.position.z + Math.sin(cs.yaw) * 2.5);
+      cam.position.set(cs.pos.x - Math.cos(cs.yaw) * dist, hgt, cs.pos.z - Math.sin(cs.yaw) * dist);
+      cam.lookAt(cs.pos.x + Math.cos(cs.yaw) * 2.5, 0.55, cs.pos.z + Math.sin(cs.yaw) * 2.5);
       cam.fov = 62 + Math.min(10, sp * 0.4);
     } else {
       const u = obj.userData;
@@ -656,14 +669,15 @@ export class GameRenderer {
         cam.up.set(0, 1, 0);
         cam.fov = 80 + Math.min(5, Math.abs(k.u) * 0.15);
       } else {
-        const ox = k.spec.wheelbase * k.spec.cgFront + 0.5, oy = 0.3;
+        // Bumper cam sits just ahead of the bumper cage, high enough to see over it.
+        const ox = k.rim ? k.rim.front + 0.08 : k.spec.wheelbase * k.spec.cgFront + 0.7, oy = 0.42;
         const wx = obj.position.x + fx * ox, wz = obj.position.z + fz * ox;
         cam.position.set(wx, oy, wz);
         const lean = Math.max(-0.08, Math.min(0.08, -k.ay * 0.006));
         cam.up.set(rxv * lean, 1, rzv * lean).normalize();
-        cam.lookAt(wx + fx * 10 * back, oy - 0.3, wz + fz * 10 * back);
+        cam.lookAt(wx + fx * 10 * back, oy - 0.25, wz + fz * 10 * back);
         cam.up.set(0, 1, 0);
-        cam.fov = 72 + Math.min(6, Math.abs(k.u) * 0.2);
+        cam.fov = 78 + Math.min(6, Math.abs(k.u) * 0.2);
       }
     }
     cam.updateProjectionMatrix();

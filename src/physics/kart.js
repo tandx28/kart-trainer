@@ -28,6 +28,14 @@ export class Kart {
     this.a = spec.wheelbase * spec.cgFront;
     this.b = spec.wheelbase - this.a;
     this.Iz = spec.mass * (spec.length * spec.length + spec.width * spec.width) / 14;
+    // Hitbox: the tubular bumper rim (rounded rectangle) as six circles. Matches the
+    // model in kartMesh.js (cage front fx+0.62, rear rx-0.42, half width track/2+0.24).
+    const fx = spec.wheelbase * spec.cgFront, rx = -spec.wheelbase * (1 - spec.cgFront);
+    const front = fx + 0.64, rear = rx - 0.44, halfW = spec.track / 2 + 0.26;
+    const r = (this.hitR = Math.min(0.42, halfW));
+    const xs = [rear + r, (rear + front) / 2, front - r], zs = [-(halfW - r), halfW - r];
+    this.hitPts = [[xs[0], zs[0]], [xs[0], zs[1]], [xs[1], zs[0]], [xs[1], zs[1]], [xs[2], zs[0]], [xs[2], zs[1]]];
+    this.rim = { front, rear, halfW };
     this.reset(0, 0, 0);
     this.damage = { front: 0, rear: 0, left: 0, right: 0, total: 0 };
     this.drsActive = false;
@@ -85,15 +93,15 @@ export class Kart {
     const power = s.hp * 745.7 * 0.95 * powerMul * drsMul;
     const absU = Math.abs(u);
     let drive = 0;
-    if (this.throttle > 0) {
+    if (this.throttle > 0.02 && !(this.reverse > 0)) {
       const fPow = power / Math.max(absU, 3.2);
       const governor = Math.max(0, Math.min(1, (vTop - u) / (vTop * 0.06)));
       drive = this.throttle * Math.min(fPow, mu * fzR * 1.05) * governor;
     }
-    if (this.reverse > 0 && this.throttle === 0) {
+    if (this.reverse > 0 && this.throttle < 0.05) {
       // Reverse: low-power drive backwards with a ~10 km/h governor.
       const vRev = 2.8, gov = Math.max(0, Math.min(1, (vRev + u) / 0.6));
-      drive = -this.reverse * Math.min(power / 3.2, mu * fzR * 0.6) * 0.45 * gov;
+      drive = -this.reverse * Math.min(power / 3.2, mu * fzR * 0.6) * 0.65 * gov;
     }
     let brakeF = 0;
     // Brake pedal is progressive: light presses give gentle deceleration.
@@ -127,7 +135,9 @@ export class Kart {
 
     // Resistances: rolling, aero, solid-axle scrub, surface drag.
     const sgnU = Math.sign(u);
-    const roll = -sgnU * (s.crr + (surf?.drag ?? 0)) * m * G;
+    // Rolling + surface drag builds with speed (grass mainly slows a moving kart; it must
+    // not pin a kart that is pulling away slowly, e.g. reversing off the grass).
+    const roll = -sgnU * (s.crr + (surf?.drag ?? 0) * Math.min(1, absU / 4)) * m * G;
     const aero = -0.5 * 1.2 * s.cdA * u * absU;
     const scrub = -sgnU * 0.07 * Math.abs(fyR);
 
@@ -153,7 +163,7 @@ export class Kart {
     this.r += dr * dt;
 
     // Prevent rolling/brake creep from flipping direction.
-    if (this.throttle === 0 && !(this.reverse > 0) && Math.sign(this.u) !== sgnU && sgnU !== 0) this.u = 0;
+    if (this.throttle < 0.05 && !(this.reverse > 0) && Math.sign(this.u) !== sgnU && sgnU !== 0) this.u = 0;
     if (this.u < -3.2) this.u = -3.2;
 
     // Low speed: blend towards kinematic steering so the kart can manoeuvre when slow.

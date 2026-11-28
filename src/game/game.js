@@ -82,6 +82,7 @@ export class Game {
       this.input.swallow();
       this.state = 'menu';
       this.menu.push(this.screens.main);
+      if (!this.settings.tutorialSeen) this.menu.push(this.screens.welcome);
     };
     sp.addEventListener('click', go);
     window.addEventListener('keydown', go, { once: false });
@@ -93,14 +94,38 @@ export class Game {
     // Main menu.
     const main = this._screen('menu-main');
     const list = main.querySelector('.list');
-    MODE_IDS.forEach((m) => list.append(button(MODES[m].name, () => { this.cfg.mode = m; this._openSetup(); })));
+    list.append(button('Start Race', () => this.menu.push(S.start), 'primary'));
+    list.append(button('Online Multiplayer', () => this.menu.push(S.online), 'nav'));
+    list.append(button('Tutorial', () => this.startTutorial(), 'nav'));
     const tod = cycler('Time of day', [false, true], () => this.settings.night, (v) => this._setNight(v), (v) => (v ? 'Night' : 'Day'));
     tod.classList.add('tod');
     list.append(tod);
-    list.append(button('Settings', () => this.menu.push(S.settings)));
-    list.append(button('Controls', () => this.menu.push(S.controls)));
-    list.append(button('Records', () => { this._fillRecords(); this.menu.push(S.records); }));
+    list.append(button('Settings', () => this.menu.push(S.settings), 'nav'));
+    list.append(button('Controls', () => this.menu.push(S.controls), 'nav'));
+    list.append(button('Records', () => { this._fillRecords(); this.menu.push(S.records); }, 'nav'));
     S.main = { el: main, onShow: () => this._updateMainInfo() };
+
+    // Start Race: choose the race type.
+    const start = this._screen('menu-start');
+    const stList = start.querySelector('.list');
+    MODE_IDS.forEach((m) => {
+      const b = button(MODES[m].name, () => { this.cfg.mode = m; this._openSetup(); }, 'nav');
+      b.addEventListener('mouseenter', () => this._modeInfo(m));
+      b._focus = () => this._modeInfo(m);
+      stList.append(b);
+    });
+    stList.append(button('Back', () => this.menu.pop(), 'back'));
+    S.start = { el: start, onBack: () => this.menu.pop(), onShow: () => this._modeInfo(MODE_IDS[0]), onFocus: (b) => b?._focus?.() };
+
+    // First launch: offer the tutorial.
+    const wel = this._screen('menu-welcome');
+    const wl = wel.querySelector('.list');
+    wl.append(button('Play the tutorial', () => { this._tutorialSeen(); this.startTutorial(); }, 'primary'));
+    wl.append(button('Skip for now', () => { this._tutorialSeen(); this.menu.pop(); }, 'back'));
+    S.welcome = { el: wel, onBack: () => { this._tutorialSeen(); this.menu.pop(); } };
+
+    // Online (host / join) and lobby.
+    this._buildOnlineScreens();
 
     // Setup.
     const setup = this._screen('menu-setup');
@@ -116,7 +141,7 @@ export class Game {
     };
     Object.values(rows).forEach((r) => sl.append(r));
     sl.append(button('Start', () => this.startSession(), 'primary'));
-    sl.append(button('Back', () => this.menu.pop()));
+    sl.append(button('Back', () => this.menu.pop(), 'back'));
     this.setupRows = rows;
     S.setup = { el: setup, onBack: () => this.menu.pop(), onShow: () => this._updateSetupInfo() };
 
@@ -128,8 +153,10 @@ export class Game {
     pl.append(button('Restart', () => { this.menu.clear(); this.startSession(); }));
     pl.append(button('Settings', () => this.menu.push(S.settings)));
     pl.append(button('Controls', () => this.menu.push(S.controls)));
-    pl.append(button('Main Menu', () => this.toMainMenu()));
-    S.pause = { el: pause, onBack: () => this.resume() };
+    const skipTut = button('Skip tutorial', () => { this._tutorialSeen(); this.toMainMenu(); }, 'back');
+    pl.append(skipTut);
+    pl.append(button('Main Menu', () => this.toMainMenu(), 'danger'));
+    S.pause = { el: pause, onBack: () => this.resume(), onShow: () => { skipTut.style.display = this.session?.mode === 'tutorial' ? '' : 'none'; } };
 
     // Settings.
     const set = this._screen('menu-settings');
@@ -156,13 +183,13 @@ export class Game {
       slider('Stick deadzone', 0, 0.3, 0.01, () => st.deadzone, upd('deadzone')),
       cycler('Speed units', ['kmh', 'mph'], () => st.units, upd('units'), (v) => (v === 'kmh' ? 'km/h' : 'mph')),
       cycler('FPS counter', [false, true], () => st.showFps, upd('showFps'), (v) => (v ? 'On' : 'Off')),
-      button('Back', () => this.menu.pop()),
+      button('Save & Back', () => { this.saveSettings(); this.menu.pop(); }, 'save'),
     );
     S.settings = { el: set, onBack: () => this.menu.pop() };
 
     // Controls.
     const ctl = this._screen('menu-controls');
-    ctl.querySelector('.list').append(button('Back', () => this.menu.pop()));
+    ctl.querySelector('.list').append(button('Back', () => this.menu.pop(), 'back'));
     S.controls = { el: ctl, onBack: () => this.menu.pop(), onShow: () => this._padStatus() };
 
     // Records.
@@ -172,8 +199,9 @@ export class Game {
       if (this._confirmClear) { Store.clearRecords(); this._fillRecords(); this._confirmClear = false; clr.textContent = 'Records cleared'; }
       else { this._confirmClear = true; clr.textContent = 'Press again to delete all records'; }
     });
+    clr.classList.add('danger');
     rl.append(clr);
-    rl.append(button('Back', () => this.menu.pop()));
+    rl.append(button('Back', () => this.menu.pop(), 'back'));
     S.records = { el: rec, onBack: () => this.menu.pop(), onShow: () => { this._confirmClear = false; clr.textContent = 'Clear all records'; } };
 
     // Results.
@@ -181,8 +209,82 @@ export class Game {
     const rsl = res.querySelector('.list');
     rsl.append(button('Watch replay', () => this.startReplay('results'), 'primary'));
     rsl.append(button('Restart', () => { this.menu.clear(); this.startSession(); }));
-    rsl.append(button('Main Menu', () => this.toMainMenu()));
+    rsl.append(button('Main Menu', () => this.toMainMenu(), 'danger'));
     S.results = { el: res, onBack: () => this.toMainMenu() };
+  }
+
+  // Online multiplayer: networking (src/net/net.js) and world support are in place; the
+  // lobby and race integration are not finished yet, so the screen says so for now.
+  _buildOnlineScreens() {
+    const S = this.screens;
+    const on = this._screen('menu-online');
+    on.querySelectorAll('.field').forEach((f) => { f.style.display = 'none'; });
+    on.querySelector('.mp-status').textContent = 'Online multiplayer is under construction and will arrive in the next update.';
+    on.querySelector('.list').append(button('Back', () => this.menu.pop(), 'back'));
+    S.online = { el: on, onBack: () => this.menu.pop() };
+  }
+
+  _modeInfo(m) {
+    const info = this.screens.start.el.querySelector('.info');
+    info.replaceChildren(el('div', 'kicker', 'Mode'), el('h2', '', MODES[m].name), el('p', '', MODES[m].desc));
+  }
+
+  _tutorialSeen() {
+    if (!this.settings.tutorialSeen) { this.settings.tutorialSeen = true; this.saveSettings(); }
+  }
+
+  // ---------- Tutorial ----------
+  // A guided practice session: each step shows an instruction and advances when the
+  // player has done it (or presses A / Enter on information steps). Skippable any time
+  // from the pause menu.
+  startTutorial() {
+    this.cfg.mode = 'tutorial';
+    this.cfg.track = 'medini';
+    this.startSession();
+    const t = (this.tut = { step: 0, t: 0, dist: 0, peak: 0, cam0: this.camMode, revDone: false });
+    void t;
+    this._tutShow();
+  }
+
+  _tutSteps() {
+    const pad = this.input.lastDevice === 'gamepad';
+    const k = (padTxt, kbTxt) => (pad ? padTxt : kbTxt);
+    return [
+      { text: `Welcome! This tutorial teaches the controls in about two minutes. ${k('Press A', 'Press Enter')} to continue. Skip it any time from the pause menu (${k('Start', 'P / Esc')}).`, done: (t, i) => i.pressed('confirm') },
+      { text: `Accelerate: hold ${k('RT', 'W or ↑')}. Get up to 35 km/h.`, done: (t) => t.speed > 35 },
+      { text: `Brake: squeeze ${k('LT', 'S or ↓')}. The brake is progressive: press harder to stop sooner. Slow below 15 km/h.`, done: (t) => t.peak > 30 && t.speed < 15 },
+      { text: `Steer with ${k('the left stick', 'A / D or ← / →')} and drive 150 m along the track.`, done: (t) => t.dist > 150 },
+      { text: 'Follow the optimal line on the road. Green: accelerate. Yellow: lift off. Red: brake now. BRAKE boards and the white bars mark the braking points; orange cones mark where to turn in.', done: (t, i) => i.pressed('confirm') || t.t > 14, info: true },
+      { text: `Change the camera with ${k('Y', 'C')}: chase, first person, bumper and TV.`, done: (t) => this.camMode !== t.cam0 },
+      { text: `Stuck? Stop, then keep holding ${k('LT', 'S / ↓')} to reverse. ${k('X', 'R')} puts you back on track. Try reversing now.`, done: (t) => t.revDone },
+      { text: `${k('LB', 'L')} switches the optimal line mode, ${k('RB', 'G')} the ghost of your best lap. Now finish this lap and watch the live delta at the top.`, done: () => (this.player?.state.lap ?? 0) >= 1 },
+      { text: 'Tutorial complete! Use Practice to learn each corner, Time Trial to chase the reference time, and Race to take on the AI.', done: (t, i) => i.pressed('confirm') || t.t > 8, info: true, last: true },
+    ];
+  }
+
+  _tutShow() {
+    const box = this.ui.querySelector('#tut');
+    const steps = this._tutSteps(), st = steps[this.tut.step];
+    box.classList.add('show');
+    box.querySelector('.tut-step').textContent = `Tutorial · step ${this.tut.step + 1} of ${steps.length}`;
+    box.querySelector('.tut-text').textContent = st.text;
+  }
+
+  _tutorialLogic(dt) {
+    const t = this.tut, p = this.player;
+    if (!t || !p) return;
+    t.t += dt;
+    t.speed = Math.abs(p.u) * 3.6;
+    t.peak = Math.max(t.peak, t.speed);
+    if (p.u > 0) t.dist += p.u * dt;
+    if (this.session.reversing && p.u < -0.5) t.revDone = true;
+    const steps = this._tutSteps();
+    if (steps[t.step].done(t, this.input)) {
+      if (steps[t.step].last) { this._tutorialSeen(); this.ui.querySelector('#tut').classList.remove('show'); this.tut = null; this.toMainMenu(); return; }
+      t.step++; t.t = 0; t.peak = t.step === 2 ? t.peak : 0; t.dist = 0; t.cam0 = this.camMode;
+      this.audio.click();
+      this._tutShow();
+    }
   }
 
   _updateMainInfo() {
@@ -286,7 +388,8 @@ export class Game {
     this.gfx.setTrack(w);
     this.gfx.setNight(this.settings.night);
     this.gfx.buildOverlays(w, spec);
-    this.lineMode = c.mode === 'race' ? 'off' : c.mode === 'tour' ? 'full' : this.settings.lineMode;
+    this.lineMode = c.mode === 'race' ? 'off' : c.mode === 'tour' ? 'full' : c.mode === 'tutorial' ? 'dynamic' : this.settings.lineMode;
+    if (c.mode !== 'tutorial') { this.tut = null; this.ui.querySelector('#tut').classList.remove('show'); }
     this._applyLine();
     this.hud.setMap(this.gfx.minimapPath());
     this.session = {
@@ -331,7 +434,7 @@ export class Game {
     this.hud.lights(0, false);
     if (c.mode === 'tour') this.hud.message('Track Tour: watch the line and read each corner. B / Esc for menu.', '', 4);
     else if (race) this.hud.message(`${c.laps} laps · ${AI_TIERS[c.tier].name} AI`, '', 3);
-    else this.hud.message('Cross the line to start timing', '', 3);
+    else if (c.mode !== 'tutorial') this.hud.message('Cross the line to start timing', '', 3);
   }
 
   pause() {
@@ -350,6 +453,8 @@ export class Game {
 
   toMainMenu() {
     this.menu.clear();
+    this.tut = null;
+    this.ui.querySelector('#tut').classList.remove('show');
     this.input.swallow();
     if (this.replay) { this.replay.restore(); this.replay = null; this._screen('replay-bar').classList.remove('active'); }
     this.hud.show(false);
@@ -453,6 +558,7 @@ export class Game {
       this._playerControls(dt);
       alpha = this._simulate(dt);
       this._sessionLogic(dt);
+      if (this.session?.mode === 'tutorial') this._tutorialLogic(dt);
     } else if (this.state === 'menu' || this.state === 'splash') {
       this.acc += dt;
       while (this.acc >= PHYS_DT) { w.step(); this.acc -= PHYS_DT; }
@@ -594,10 +700,12 @@ export class Game {
     const aiControlled = s.mode === 'tour' || p.state.finished;
     if (!aiControlled) {
       // Reverse: hold the brake once stopped (about 0.35 s) to back up; throttle cancels.
-      if (inp.throttle > 0.05) s.revT = 0;
-      else if (inp.brake > 0.3 && Math.abs(p.u) < 0.4) s.revT = (s.revT || 0) + dt;
+      // Engages after the brake is held ~0.3 s at a standstill (also when pinned against a
+      // wall); stays engaged while the brake is held, so you can back out of trouble.
+      if (inp.throttle > 0.08) s.revT = 0;
+      else if (inp.brake > 0.25 && (Math.abs(p.u) < 0.6 || s.revT > 0.3)) s.revT = (s.revT || 0) + dt;
       else if (inp.brake < 0.1) s.revT = 0;
-      const rev = s.revT > 0.35 ? inp.brake : 0;
+      const rev = s.revT > 0.3 ? Math.max(0.5, inp.brake) : 0;
       p.setInputs(inp.throttle, rev > 0 ? 0 : inp.brake, inp.steer, rev);
       s.reversing = rev > 0 || p.u < -0.3;
       const w = this.world;

@@ -3,6 +3,7 @@
 // can be unit tested and used by the headless simulator.
 
 const DS = 0.5; // sample spacing along the centreline, metres
+export const STACK_R = 0.29; // tyre-stack radius (a stack of car tyres)
 
 function catmullRomClosed(pts, samplesPerSeg = 24) {
   // Centripetal Catmull-Rom through a closed list of 2D points.
@@ -361,6 +362,61 @@ export class TrackModel {
       if (z.from <= z.to ? s >= z.from && s <= z.to : s >= z.from || s <= z.to) return true;
     }
     return false;
+  }
+
+  // Tyre-barrier stacks (shared by rendering and physics so the visible tyres are exactly
+  // the collision shapes). Placed along each side at the barrier clearance, de-duplicated
+  // where sides meet, and dropped wherever a stack would sit on or right next to the
+  // driving surface of any section of the circuit.
+  get stacks() { return (this._stacks ||= this._buildStacks()); }
+
+  _buildStacks() {
+    const hw = this.halfWidth, R = STACK_R, n = this.n;
+    const cg = new Map(), cell = 4;
+    for (let i = 0; i < n; i += 2) {
+      const key = Math.floor(this.x[i] / cell) + ',' + Math.floor(this.z[i] / cell);
+      if (!cg.has(key)) cg.set(key, []);
+      cg.get(key).push(i);
+    }
+    const centreDist = (x, z) => {
+      const cx = Math.floor(x / cell), cz = Math.floor(z / cell);
+      let m = Infinity;
+      for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) {
+        for (const i of cg.get((cx + a) + ',' + (cz + b)) || []) m = Math.min(m, (this.x[i] - x) ** 2 + (this.z[i] - z) ** 2);
+      }
+      return Math.sqrt(m);
+    };
+    const occ = new Map(); // 0.5 m occupancy grid for de-duplication
+    const occKey = (x, z) => Math.floor(x / 0.5) + ',' + Math.floor(z / 0.5);
+    const tooClose = (x, z) => {
+      const cx = Math.floor(x / 0.5), cz = Math.floor(z / 0.5);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+        for (const p of occ.get((cx + a) + ',' + (cz + b)) || []) if ((p[0] - x) ** 2 + (p[1] - z) ** 2 < 0.5 * 0.5) return true;
+      }
+      return false;
+    };
+    const list = [];
+    for (let i = 0; i < n; i++) {
+      for (const side of [-1, 1]) {
+        const clear = side > 0 ? this.clearR[i] : this.clearL[i];
+        const d = side * (hw + clear + R + 0.01);
+        const x = this.x[i] + this.nx[i] * d, z = this.z[i] + this.nz[i] * d;
+        if (tooClose(x, z)) continue;
+        if (centreDist(x, z) < hw + R + 0.3) continue; // would intrude on a track surface
+        const k = occKey(x, z);
+        if (!occ.has(k)) occ.set(k, []);
+        occ.get(k).push([x, z]);
+        list.push({ x, z, i, side, clear });
+      }
+    }
+    // 2 m collision grid.
+    this.stackGrid = new Map();
+    list.forEach((st, k) => {
+      const key = Math.floor(st.x / 2) + ',' + Math.floor(st.z / 2);
+      if (!this.stackGrid.has(key)) this.stackGrid.set(key, []);
+      this.stackGrid.get(key).push(k);
+    });
+    return list;
   }
 
   // Kerbs are placed where curvature is high: inside of the corner gets a kerb,
