@@ -31,5 +31,6 @@ export default defineConfig({
     chunkSizeWarningLimit: 900,
     rollupOptions: { output: { manualChunks: (id) => (id.includes('node_modules/three') ? 'three' : undefined) } },
   },
-  test: { environment: 'node' },
+  // Building three tracks' lap-time-optimised lines takes a few seconds on CI runners.
+  test: { environment: 'node', testTimeout: 60000 },
 });
