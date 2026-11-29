@@ -7,8 +7,8 @@ export const DEFAULT_SETTINGS = {
   quality: 'high', fpsCap: 0, renderScale: 1, shadows: true, motionBlur: true,
   master: 0.8, engine: 0.8, sfx: 0.8, music: 0.4, menuMusic: true,
   rumble: 0.8, sensitivity: 1.0, deadzone: 0.08, units: 'kmh', showFps: false,
-  drs: true, damage: false, night: false, camera: 'chase', dynRes: true, raceMusic: false, lineMode: 'dynamic', tutorialSeen: false, playerName: '',
-  consentVersion: 0, consentRemember: false, learnFromMe: true, coach: false, coachSound: true,
+  drs: true, damage: false, night: false, camera: 'helmet', dynRes: true, raceMusic: false, lineMode: 'dynamic', tutorialSeen: false, playerName: '',
+  consentVersion: 0, consentRemember: false, learnFromMe: true, coach: false, coachSound: true, camV: 2,
 };
 
 const SCHEMA = {
@@ -21,7 +21,7 @@ const SCHEMA = {
   units: ['enum', ['kmh', 'mph']], showFps: ['bool'], drs: ['bool'], damage: ['bool'], night: ['bool'],
   camera: ['enum', ['chase', 'helmet', 'bumper', 'tv']],
   dynRes: ['bool'], raceMusic: ['bool'], lineMode: ['enum', ['off', 'full', 'dynamic']], tutorialSeen: ['bool'], playerName: ['name'],
-  consentVersion: ['int', 0, 999], consentRemember: ['bool'], learnFromMe: ['bool'], coach: ['bool'], coachSound: ['bool'],
+  consentVersion: ['int', 0, 999], consentRemember: ['bool'], learnFromMe: ['bool'], coach: ['bool'], coachSound: ['bool'], camV: ['int', 0, 99],
 };
 
 function valid(rule, v) {
@@ -55,7 +55,13 @@ function write(key, value) {
   try { localStorage.setItem(PREFIX + key, JSON.stringify(value)); return true; } catch { return false; }
 }
 
-export function loadSettings() { return sanitizeSettings(read('settings')); }
+export function loadSettings() {
+  const raw = read('settings');
+  const s = sanitizeSettings(raw);
+  // First person became the default camera (settings v2): move older saves over once.
+  if (raw && typeof raw === 'object' && raw.camV !== 2) { s.camera = 'helmet'; s.camV = 2; }
+  return s;
+}
 export function saveSettings(s) { return write('settings', sanitizeSettings(s)); }
 
 const SAFE_ID = /^[a-z0-9_-]{1,32}$/;

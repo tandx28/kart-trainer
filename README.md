@@ -135,7 +135,7 @@ everyone to agree again.
 | Steer | Left stick | A D / ← → |
 | Push-to-pass (race, DRS zone) | A (hold) | E / Shift |
 | Look back | B (hold) | Q |
-| Camera (chase / first person / bumper / TV) | Y | C |
+| Camera (first person by default / chase / bumper / TV) | Y | C |
 | Reset to track | X | R |
 | Optimal line mode / Ghost | LB / RB | L / G |
 | Pause / resume | Start | P / Esc |

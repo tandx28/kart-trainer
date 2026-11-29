@@ -69,3 +69,16 @@ describe('ghost playback helpers', () => {
     expect(timeAtS([], 5)).toBe(0);
   });
 });
+
+describe('camera default', () => {
+  it('starts in first person and moves older saves to it once', async () => {
+    const mem = new Map();
+    globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+    const S = await import('../src/game/storage.js');
+    expect(S.loadSettings().camera).toBe('helmet');
+    mem.set('kartTrainer.v1.settings', JSON.stringify({ camera: 'chase' }));
+    expect(S.loadSettings().camera).toBe('helmet');
+    mem.set('kartTrainer.v1.settings', JSON.stringify({ camera: 'chase', camV: 2 }));
+    expect(S.loadSettings().camera).toBe('chase');
+  });
+});
