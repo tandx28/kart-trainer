@@ -63,6 +63,12 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
   players in a race can see each other's IP address. Some strict networks (for example
   certain corporate or campus Wi-Fi) block peer-to-peer connections.
 
+## Pit lane
+
+- On the back straight before the line, a pit-in ramp leads into the paddock. A 25 km/h
+  limiter engages on the pit lane, and a pit-out ramp rejoins the track.
+- Parked karts and paddock furniture are solid. Laps through the pit lane stay valid.
+
 ## Racecraft
 
 - AI drivers have personalities: aggressive late brakers who divebomb up the inside into

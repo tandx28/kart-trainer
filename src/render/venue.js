@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as TX from './textures.js';
+import { Crowd } from './crowd.js';
 import { buildKart, mergeStatic } from './kartMesh.js';
 import { KART_SPECS } from '../physics/kartSpecs.js';
 
@@ -26,48 +27,14 @@ function convexHull(pts) {
   return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
 
-// Low-poly people for crowds and staff: shirt/vest (per-instance colour) on one instanced
-// mesh; trousers, shoes, skin and hair (vertex colours) on a second with the same matrices.
-// spots: [{ x, z, yaw, color, scale }]
-function buildPeople(spots) {
-  const part = (geo, x, y, z) => { geo.translate(x, y, z); return geo; };
-  const colorize = (geo, hex) => {
-    const c = new THREE.Color(hex), n = geo.attributes.position.count, a = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
-    geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
-    return geo;
-  };
-  const top = mergeGeometries([
-    part(new THREE.CapsuleGeometry(0.19, 0.42, 3, 8), 0, 1.22, 0),
-    part(new THREE.CapsuleGeometry(0.06, 0.48, 2, 6), -0.26, 1.18, 0),
-    part(new THREE.CapsuleGeometry(0.06, 0.48, 2, 6), 0.26, 1.18, 0),
-  ]);
-  const rest = mergeGeometries([
-    colorize(part(new THREE.CapsuleGeometry(0.085, 0.68, 2, 6), -0.1, 0.48, 0), 0x2a2f3a),
-    colorize(part(new THREE.CapsuleGeometry(0.085, 0.68, 2, 6), 0.1, 0.48, 0), 0x2a2f3a),
-    colorize(part(new THREE.BoxGeometry(0.13, 0.08, 0.26), -0.1, 0.04, 0.05), 0x111111),
-    colorize(part(new THREE.BoxGeometry(0.13, 0.08, 0.26), 0.1, 0.04, 0.05), 0x111111),
-    colorize(part(new THREE.SphereGeometry(0.12, 10, 8), 0, 1.66, 0), 0xc89a76),
-    colorize(part(new THREE.SphereGeometry(0.125, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0, 1.69, -0.01), 0x1b1512),
-    colorize(part(new THREE.CapsuleGeometry(0.05, 0.05, 2, 6), -0.26, 0.86, 0), 0xc89a76),
-    colorize(part(new THREE.CapsuleGeometry(0.05, 0.05, 2, 6), 0.26, 0.86, 0), 0xc89a76),
-  ]);
-  const a = new THREE.InstancedMesh(top, new THREE.MeshStandardMaterial({ roughness: 0.85 }), spots.length);
-  const b = new THREE.InstancedMesh(rest, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), spots.length);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color();
-  spots.forEach((p, k) => {
-    q.setFromAxisAngle(UP, p.yaw || 0); v.set(p.x, 0, p.z); sc.setScalar(p.scale || 1);
-    m.compose(v, q, sc); a.setMatrixAt(k, m); b.setMatrixAt(k, m);
-    a.setColorAt(k, col.setHex(p.color));
-  });
-  a.castShadow = b.castShadow = true;
-  const g = new THREE.Group(); g.add(a, b);
-  return g;
-}
-
 export function buildVenue(track, night, opts = {}) {
   const g = new THREE.Group();
   g.name = 'venue';
+  const crowd = new Crowd();
+  // local (x, y, z) of a placed object -> world position, and local yaw -> world yaw
+  const toW = (obj, x, y, z) => { obj.updateMatrixWorld(true); return obj.localToWorld(new THREE.Vector3(x, y, z)); };
+  const shirtCols = [0xffffff, 0x1d2b4f, 0xd62828, 0x2f8a55, 0xf2a516, 0x333333, 0x7d5ba6, 0x3a86ff, 0xe5e5e5, 0xff8fab];
+  const shirt = () => shirtCols[Math.floor(r() * shirtCols.length)];
   const r = rng(opts.seed ?? 7);
   const hw = track.halfWidth, n = track.n;
   const distToTrack = (x, z) => {
@@ -137,11 +104,42 @@ export function buildVenue(track, night, opts = {}) {
     return p;
   };
   const cafe = buildCafe(night, opts.signText || 'KART CIRCUIT', r);
-  place(cafe, -30, 16);
+  const cafeP = place(cafe, -30, 16);
+  {
+    const H = 7.2, deckY = H + 0.2, cy = cafe.rotation.y;
+    const addL = (x, y, z, opts) => { const w = toW(cafe, x, y, z); crowd.add({ ...opts, x: w.x, z: w.z, y, yaw: (opts.yaw || 0) + cy, path: opts.path?.map(([px, pz]) => { const q = toW(cafe, px, 0, pz); return [q.x, q.z]; }) }); };
+    for (let k = 0; k < 6; k++) {
+      const x = -12.5 + k * 5, z = 4.3;
+      addL(x - 0.7, deckY, z, { kind: k % 2 ? 'eat' : 'sit', yaw: Math.PI / 2, color: shirt() });
+      addL(x + 0.7, deckY, z, { kind: 'eat', yaw: -Math.PI / 2, color: shirt() });
+    }
+    for (let k = 0; k < 8; k++) addL(-13 + k * 3.6 + r(), deckY, 6.5, { kind: k % 3 === 0 ? 'phone' : 'cheer', yaw: 0, color: shirt() });
+    // Forecourt life: people strolling, a couple chatting by the planters.
+    for (let k = 0; k < 4; k++) addL(-12 + k * 6, 0, 9.4 + (k % 2) * 1.6, { kind: 'walk', path: [[-14 + k * 2, 9.4 + (k % 2) * 1.6], [10 + k, 9.4 + (k % 2) * 1.6]], speed: 0.8 + r() * 0.5, color: shirt() });
+    addL(-15.6, 0, 11.3, { kind: 'stand', yaw: 1.2, color: shirt() });
+    addL(-14.6, 0, 11.6, { kind: 'stand', yaw: -1.9, color: shirt() });
+    // Food truck with awning, menu board and a queue; picnic tables with people eating.
+    g.add(buildFoodCourt(cafe, night, crowd, addL, shirt, r));
+  }
+  // Keep trees out of building footprints, the paddock and the car park.
+  const zone = (s, off, rad) => { const q = track.pointAt(s, out * (hw + clr0 + off)); return { x: q.x, z: q.z, r: rad }; };
+  track.noTreeZones = [zone(-30, 16, 24), zone(-88, 9, 30), zone(-40, 40, 42), zone(-90, 30, 25)];
+  void cafeP;
   // Kart staging / pit area beside the straight, past the clubhouse.
   const paddock = buildPaddock(night, r, KART_SPECS, hw);
   place(paddock, -88, 1.4, false);
   if (out < 0) paddock.rotation.y += Math.PI;
+  for (const p of paddock.userData.people) {
+    const w = toW(paddock, p.x, p.y || 0, p.z);
+    const path = p.path?.map(([px, pz]) => { const q = toW(paddock, px, 0, pz); return [q.x, q.z]; });
+    crowd.add({ ...p, x: w.x, z: w.z, y: p.y || 0, yaw: (p.yaw || 0) + paddock.rotation.y, path });
+  }
+  paddock.updateMatrixWorld(true);
+  track.obstacles = paddock.userData.obstacles.map((o) => {
+    const v = paddock.localToWorld(new THREE.Vector3(o.x, 0, o.z));
+    return { x: v.x, z: v.z, r: o.r };
+  });
+  if (track.pit) g.add(buildPitRamps(track));
   const gantry = buildGantry(night, hw);
   const gp = track.pointAt(0, 0);
   gantry.position.set(gp.x, 0, gp.z); gantry.rotation.y = -gp.heading;
@@ -206,10 +204,13 @@ export function buildVenue(track, night, opts = {}) {
   g.add(buildPines(track, r, clearOf, hull));
 
   // ---- Spectators along the fence by the main straight and on the café deck ----
-  g.add(buildSpectators(track, r, out, hw + clr0 + 2.6, clearOf));
+  addSpectators(crowd, track, r, out, hw + clr0 + 2.6, clearOf, shirt);
 
   // ---- Flags at the start line ----
   g.add(buildFlags(track, out, hw + clr0 + 1.2, opts.timeUniform));
+
+  g.add(crowd.build());
+  g.userData.crowd = crowd;
 
   // ---- Low hills on the horizon ----
   const hillMat = new THREE.MeshStandardMaterial({ color: 0x4d6146, roughness: 1, flatShading: true });
@@ -331,7 +332,7 @@ function buildCafe(night, sign, r) {
 // karts in herringbone rows under a green-roofed shelter, a marshal booth with a pit board
 // and flags, a weighing scale, fuel cans, a helmet rack, spare-tyre piles, staff in hi-vis
 // vests, and drivers queuing behind railings.
-function buildPaddock(night, r, specs, hw) {
+function buildPaddock(night, r, specs, hw, crowd, toWorld) {
   const g = new THREE.Group();
   const add = (geo, mat, x, y, z, ry = 0, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = shadow; m.receiveShadow = true; g.add(m); return m; };
   const L = 46, D = 16; // apron along the straight (x) and away from it (z)
@@ -344,13 +345,12 @@ function buildPaddock(night, r, specs, hw) {
   // Pit wall (concrete, red/white top) with a gated opening towards the track.
   const conc = new THREE.MeshStandardMaterial({ color: 0xd9d6cf, roughness: 0.9 });
   const cap = new THREE.MeshStandardMaterial({ color: 0xc8262a, roughness: 0.6 });
-  for (const [x0, x1] of [[-L / 2, -4], [4, L / 2]]) {
+  // Pit wall between the track-side tyres and the pit lane; the lane enters/leaves at the
+  // ends of the apron (see TrackModel.pit), so the wall stops short of both ends.
+  for (const [x0, x1] of [[-15, 15]]) {
     add(new THREE.BoxGeometry(x1 - x0, 1.0, 0.35), conc, (x0 + x1) / 2, 0.5, 0);
     add(new THREE.BoxGeometry(x1 - x0, 0.08, 0.4), cap, (x0 + x1) / 2, 1.04, 0);
   }
-  const gateMat = new THREE.MeshStandardMaterial({ color: 0xffc400, roughness: 0.5 });
-  for (const x of [-4, 4]) add(new THREE.CylinderGeometry(0.08, 0.08, 1.4, 8), gateMat, x, 0.7, 0);
-  add(new THREE.BoxGeometry(8, 0.06, 0.06), gateMat, 0, 1.2, 0);
   // Lane markings: entry/exit arrows lane and numbered boxes.
   const paint = new THREE.MeshBasicMaterial({ color: 0xf2f2ea });
   const yellow = new THREE.MeshBasicMaterial({ color: 0xffc400 });
@@ -388,18 +388,18 @@ function buildPaddock(night, r, specs, hw) {
   roof.rotation.x = -0.05;
   // Marshal booth by the gate with a pit board and flags.
   const booth = new THREE.MeshStandardMaterial({ color: 0xf0f0ec, roughness: 0.6 });
-  add(new THREE.BoxGeometry(2.4, 2.4, 2.0), booth, 7, 1.2, 1.8);
-  add(new THREE.BoxGeometry(2.8, 0.15, 2.4), cap, 7, 2.5, 1.8);
+  add(new THREE.BoxGeometry(2.4, 2.4, 1.6), booth, 7, 1.2, 1.2);
+  add(new THREE.BoxGeometry(2.8, 0.15, 2.0), cap, 7, 2.5, 1.2);
   const glass = new THREE.MeshPhysicalMaterial({ color: 0x1b2730, roughness: 0.05, emissive: 0xffe0b0, emissiveIntensity: 0 });
   night.emissives.push({ mat: glass, on: 0.8 });
-  add(new THREE.BoxGeometry(1.8, 1.0, 0.05), glass, 7, 1.6, 0.78);
+  add(new THREE.BoxGeometry(1.8, 1.0, 0.05), glass, 7, 1.6, 2.02);
   const flagCols = [0x2bd46b, 0xffc400, 0x1d4ed8, 0xd62828, 0xffffff];
-  flagCols.forEach((c, k) => add(new THREE.PlaneGeometry(0.6, 0.4), new THREE.MeshStandardMaterial({ color: c, side: THREE.DoubleSide }), 8.3 + (k % 3) * 0.1, 1.4 + k * 0.18, 2.9 - k * 0.02, Math.PI / 2, false));
+  flagCols.forEach((c, k) => add(new THREE.PlaneGeometry(0.6, 0.4), new THREE.MeshStandardMaterial({ color: c, side: THREE.DoubleSide }), 8.3 + (k % 3) * 0.1, 1.4 + k * 0.18, 2.1 - k * 0.02, Math.PI / 2, false));
   const board = TX.textPanel('PIT IN · SLOW', { bg: '#111', accent: '#ffc400', w: 512, h: 160, font: 'bold 80px system-ui, sans-serif' });
   add(new THREE.PlaneGeometry(2.4, 0.75), new THREE.MeshBasicMaterial({ map: board }), -7, 1.9, -0.25, Math.PI);
   add(new THREE.CylinderGeometry(0.05, 0.05, 1.6, 6), steel, -7, 0.8, -0.2);
   // Weighing scale, fuel cans, helmet rack, spare tyres.
-  add(new THREE.BoxGeometry(2.2, 0.08, 1.6), new THREE.MeshStandardMaterial({ color: 0x5a6068, metalness: 0.7 }), 15, 0.04, 4.6);
+  add(new THREE.BoxGeometry(2.2, 0.08, 1.6), new THREE.MeshStandardMaterial({ color: 0x5a6068, metalness: 0.7 }), 21, 0.04, 9.4);
   const red = new THREE.MeshStandardMaterial({ color: 0xc8262a, roughness: 0.5 });
   for (let k = 0; k < 4; k++) add(new THREE.BoxGeometry(0.3, 0.45, 0.2), red, 19 + k * 0.4, 0.23, 14.6);
   const rack = add(new THREE.BoxGeometry(3, 1.8, 0.5), steel, -18, 0.9, 14.7);
@@ -412,15 +412,137 @@ function buildPaddock(night, r, specs, hw) {
   const m4 = new THREE.Matrix4();
   for (let k = 0; k < 24; k++) { m4.makeTranslation(21.5 - Math.floor(k / 6) * 0.5, 0.08 + (k % 6) * 0.16, 13.5); tyres.setMatrixAt(k, m4); }
   tyres.castShadow = true; g.add(tyres);
-  // People: staff in hi-vis vests around the boxes, drivers queuing behind a railing.
-  const staff = [[-12, 5, 0xffd400], [2, 4.8, 0xff7a00], [10, 6.5, 0xffd400], [16, 4.2, 0xff7a00], [-2, 2, 0xffd400]];
-  const spots = staff.map(([x, z, c]) => ({ x, z, yaw: r() * 6, color: c }));
-  for (let k = 0; k < 11; k++) spots.push({ x: -L / 2 + 2 + k * 1.1, z: 15.3, yaw: Math.PI, color: [0x1d2b4f, 0x333333, 0xd62828, 0xffffff, 0x2f8a55][k % 5], scale: 0.9 + r() * 0.15 });
-  g.add(buildPeople(spots));
+  // People (added to the animated crowd once the paddock is placed; see buildVenue).
+  g.userData.people = [
+    // Staff in hi-vis walking the boxes, a marshal waving at pit exit, one at pit entry.
+    ...[[-20, 7.7, 0xffd400], [-6, 7.9, 0xff7a00], [8, 7.6, 0xffd400]].map(([x, z, c], k) => ({ x, z, color: c, kind: 'walk', path: [[x, z], [x + 12, z]], speed: 0.9 + k * 0.15 })),
+    { x: 23, z: 1.2, color: 0xff7a00, kind: 'wave', yaw: Math.PI / 2 },
+    { x: -23, z: 1.3, color: 0xffd400, kind: 'stand', yaw: -Math.PI / 2 },
+    { x: 16, z: 11.6, color: 0xff7a00, kind: 'stand', yaw: 0 },
+    // Drivers queuing in suits, chatting; two walking to their karts.
+    ...Array.from({ length: 10 }, (_, k) => ({ x: -L / 2 + 2 + k * 1.1, z: 15.3, color: [0x1d2b4f, 0x333333, 0xd62828, 0xffffff, 0x2f8a55][k % 5], kind: k % 3 === 0 ? 'phone' : 'stand', yaw: Math.PI + (k % 2 ? 0.4 : -0.3), scale: 0.92 + (k % 3) * 0.05 })),
+    { x: -10, z: 13, color: 0x1d2b4f, kind: 'walk', path: [[-10, 13], [-6, 10.4]], speed: 1 },
+    { x: 4, z: 13, color: 0xd62828, kind: 'walk', path: [[4, 13], [8, 10.4]], speed: 1.1 },
+  ];
+  // Podium with trophies at the far end of the apron, three drivers celebrating on it.
+  const podMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.5 });
+  const num = (t) => TX.textPanel(t, { bg: '#d62828', fg: '#ffffff', accent: '#d62828', w: 128, h: 128, font: 'bold 96px system-ui, sans-serif' });
+  [[0, 0.9, '1'], [-1.3, 0.6, '2'], [1.3, 0.4, '3']].forEach(([dx, h, t]) => {
+    add(new THREE.BoxGeometry(1.2, h, 1.0), podMat, 27 + dx, h / 2, 5);
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: num(t) }));
+    plate.position.set(27 + dx, h / 2, 5.51); g.add(plate);
+  });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 1, roughness: 0.25 });
+  for (const [dx, h] of [[0, 0.9], [-1.3, 0.6], [1.3, 0.4]]) { add(new THREE.CylinderGeometry(0.12, 0.05, 0.3, 12), gold, 27 + dx + 0.35, h + 0.15, 4.75); }
+  g.userData.people.push(
+    { x: 27, z: 5.0, y: 0.9, color: 0x1d2b4f, kind: 'cheer', yaw: 0 },
+    { x: 25.7, z: 5.0, y: 0.6, color: 0x2f8a55, kind: 'cheer', yaw: 0 },
+    { x: 28.3, z: 5.0, y: 0.4, color: 0xd62828, kind: 'wave', yaw: 0 },
+  );
   add(new THREE.BoxGeometry(14, 0.05, 0.05), steel, -L / 2 + 8, 1.0, 14.6);
   for (let k = 0; k < 8; k++) add(new THREE.CylinderGeometry(0.03, 0.03, 1, 6), steel, -L / 2 + 1 + k * 2, 0.5, 14.6);
+  // Solid obstacles for the physics (local coords): parked karts, booth, racks, scale area.
+  g.userData.obstacles = [
+    ...Array.from({ length: 8 }, (_, k) => ({ x: -L / 2 + 3 + k * 4.2, z: 9.2, r: 1.0 })),
+    { x: 7, z: 1.2, r: 1.3 }, { x: -18, z: 14.7, r: 1.4 }, { x: 21, z: 13.5, r: 1.0 }, { x: 20, z: 14.6, r: 0.9 },
+  ];
   void hw;
   return g;
+}
+
+// Pit entry / exit ramps: asphalt ribbons following TrackModel.pitCentre, with white
+// edge lines and PIT IN / PIT OUT markings.
+function buildPitRamps(track) {
+  const g = new THREE.Group();
+  const p = track.pit, hw = track.halfWidth;
+  const asphalt = TX.asphalt();
+  const mat = new THREE.MeshStandardMaterial({ map: asphalt.map, roughness: 0.95, color: 0x9a9a9a, polygonOffset: true, polygonOffsetFactor: -1 });
+  const lineMat = new THREE.MeshBasicMaterial({ color: 0xf2f2ea, polygonOffset: true, polygonOffsetFactor: -2 });
+  const ribbon = (s0, s1, half, y, m, offFn) => {
+    const pos = [], idx = [];
+    const N = Math.ceil((s1 - s0) / 0.5);
+    for (let k = 0; k <= N; k++) {
+      const rs = s0 + ((s1 - s0) * k) / N;
+      const c = offFn(rs);
+      for (const e of [-1, 1]) { const pt = track.pointAt(rs, p.out * (c + e * half)); pos.push(pt.x, y, pt.z); }
+      if (k < N) { const a = k * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const uv = []; for (let k = 0; k <= N; k++) uv.push(0, k * 0.25, 1, k * 0.25);
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx); geo.computeVertexNormals();
+    const nrm = geo.attributes.normal; for (let k = 0; k < nrm.count; k++) nrm.setXYZ(k, 0, 1, 0);
+    const mesh = new THREE.Mesh(geo, m); mesh.receiveShadow = true;
+    mesh.material.side = THREE.DoubleSide;
+    return mesh;
+  };
+  const centre = (rs) => track.pitCentre(rs) ?? p.laneOff;
+  for (const [a, b] of [[p.sEntry0, p.sEntry1 + 2], [p.sLane1 - 2, p.sExit1]]) {
+    g.add(ribbon(a, b, p.laneHalf, 0.016, mat, centre));
+    for (const e of [-1, 1]) g.add(ribbon(a, b, 0.07, 0.02, lineMat, (rs) => centre(rs) + e * (p.laneHalf - 0.1)));
+  }
+  // Painted words and signs.
+  for (const [rs, txt] of [[p.sEntry0 + 6, 'PIT IN'], [p.sExit1 - 6, 'PIT OUT']]) {
+    const tex = TX.textPanel(txt, { bg: '#00000000', fg: '#ffffff', accent: '#00000000', w: 512, h: 160, font: 'bold 110px system-ui, sans-serif' });
+    const pt = track.pointAt(rs, p.out * centre(rs));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.0), new THREE.MeshBasicMaterial({ map: tex, transparent: true, polygonOffset: true, polygonOffsetFactor: -3 }));
+    m.rotation.x = -Math.PI / 2; m.rotation.z = -pt.heading - Math.PI / 2; m.position.set(pt.x, 0.024, pt.z);
+    g.add(m);
+    const sp = track.pointAt(rs, p.out * (hw + 0.8));
+    const boardTex = TX.textPanel(txt + ' →', { bg: '#0d1013', accent: '#ffc400', w: 512, h: 160, font: 'bold 90px system-ui, sans-serif' });
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.5), new THREE.MeshStandardMaterial({ map: boardTex, side: THREE.DoubleSide }));
+    board.position.set(sp.x, 1.0, sp.z); board.rotation.y = -sp.heading - Math.PI / 2;
+    g.add(board);
+  }
+  return g;
+}
+
+// Food truck, picnic tables, vending machines and bins beside the clubhouse (cafe-local
+// coordinates, attached to the café group).
+function buildFoodCourt(cafe, night, crowd, addL, shirt, r) {
+  const g = new THREE.Group();
+  const add = (geo, mat, x, y, z, ry = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
+  const truckMat = new THREE.MeshStandardMaterial({ color: 0xf5f1e6, roughness: 0.5 });
+  const accent = new THREE.MeshStandardMaterial({ color: 0xd62828, roughness: 0.5 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.6 });
+  const tx = 24, tz = 12;
+  add(new THREE.BoxGeometry(5.5, 2.5, 2.3), truckMat, tx, 1.65, tz);
+  add(new THREE.BoxGeometry(1.6, 1.8, 2.2), truckMat, tx + 3.4, 1.3, tz);
+  add(new THREE.BoxGeometry(5.5, 0.35, 2.32), accent, tx, 0.55, tz);
+  for (const [x, zz] of [[-1.8, -1.1], [-1.8, 1.1], [2.6, -1.1], [2.6, 1.1]]) { const w = add(new THREE.CylinderGeometry(0.38, 0.38, 0.25, 14), dark, tx + x, 0.38, tz + zz); w.rotation.x = Math.PI / 2; }
+  const lit = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, emissive: 0xffe2b0, emissiveIntensity: 0.2 });
+  night.emissives.push({ mat: lit, on: 1.4, off: 0.2 });
+  add(new THREE.BoxGeometry(3.2, 1.1, 0.05), lit, tx - 0.4, 2.0, tz - 1.17);
+  const awning = add(new THREE.BoxGeometry(3.6, 0.05, 1.2), accent, tx - 0.4, 2.8, tz - 1.7); awning.rotation.x = -0.3;
+  const menu = TX.textPanel('SNACKS · DRINKS', { bg: '#111', accent: '#d62828', w: 512, h: 128, font: 'bold 64px system-ui, sans-serif' });
+  const mm = new THREE.MeshStandardMaterial({ map: menu, emissive: 0xffffff, emissiveMap: menu, emissiveIntensity: 0.2 });
+  night.emissives.push({ mat: mm, on: 1, off: 0.2 });
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(3, 0.75), mm); board.position.set(tx - 0.4, 3.25, tz - 1.18); board.rotation.y = Math.PI; g.add(board);
+  // Queue at the truck.
+  for (let k = 0; k < 4; k++) addL(tx - 1.6 + k * 0.1, 0, tz - 2.3 - k * 0.9, { kind: k === 0 ? 'stand' : k === 2 ? 'phone' : 'stand', yaw: 0, color: shirt() });
+  // Picnic tables with diners and food.
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8b5a3c, roughness: 0.75 });
+  const food = [new THREE.MeshStandardMaterial({ color: 0xd9a441 }), new THREE.MeshStandardMaterial({ color: 0xd62828 }), new THREE.MeshStandardMaterial({ color: 0xf5f5f5 })];
+  for (let t = 0; t < 3; t++) {
+    const px = 16 + t * 4.2, pz = 17;
+    add(new THREE.BoxGeometry(2.2, 0.06, 0.9), wood, px, 0.76, pz);
+    for (const s of [-1, 1]) add(new THREE.BoxGeometry(2.2, 0.05, 0.3), wood, px, 0.45, pz + s * 0.75);
+    for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.08, 0.76, 1.8), wood, px + s * 0.9, 0.38, pz);
+    for (let f = 0; f < 3; f++) add(f === 2 ? new THREE.CylinderGeometry(0.05, 0.05, 0.16, 10) : new THREE.BoxGeometry(0.22, 0.07, 0.16), food[f], px - 0.6 + f * 0.6, 0.83, pz + (f % 2 ? 0.2 : -0.2));
+    addL(px - 0.5, -0.2, pz - 0.85, { kind: 'eat', yaw: 0, color: shirt() });
+    addL(px + 0.5, -0.2, pz + 0.85, { kind: t === 1 ? 'sit' : 'eat', yaw: Math.PI, color: shirt() });
+    if (t !== 2) addL(px + 0.5, -0.2, pz - 0.85, { kind: 'sit', yaw: 0, color: shirt() });
+  }
+  // Vending machines (lit at night) and bins by the entrance.
+  const vend = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, emissive: 0x9fc4ff, emissiveIntensity: 0.1 });
+  night.emissives.push({ mat: vend, on: 1.2, off: 0.1 });
+  for (let k = 0; k < 2; k++) add(new THREE.BoxGeometry(1.0, 1.9, 0.8), k ? accent : vend, -18 - k * 1.1, 0.95, 8.4);
+  const binMat = new THREE.MeshStandardMaterial({ color: 0x2f8a55, roughness: 0.6 });
+  for (const x of [-9, 9, 20]) add(new THREE.CylinderGeometry(0.3, 0.26, 0.9, 12), binMat, x, 0.45, 8.6);
+  cafe.add(g);
+  void r; void crowd;
+  return new THREE.Group();
 }
 
 // Start/finish gantry with a timing board and start lights.
@@ -482,7 +604,7 @@ function buildPines(track, r, clearOf, hull) {
   const spots = [];
   for (let t = 0; t < 1200 && spots.length < 55; t++) {
     const x = minX - 40 + r() * (maxX - minX + 80), z = minZ - 40 + r() * (maxZ - minZ + 80);
-    if (!clearOf(x, z, 12)) continue;
+    if (!clearOf(x, z, 12) || (track.noTreeZones || []).some((zn) => (zn.x - x) ** 2 + (zn.z - z) ** 2 < zn.r * zn.r)) continue;
     spots.push([x, z, 0.8 + r() * 0.6]);
   }
   const g = new THREE.Group();
@@ -498,17 +620,19 @@ function buildPines(track, r, clearOf, hull) {
 }
 
 // Simple spectators (body + head) standing behind the fence along the main straight.
-function buildSpectators(track, r, out, off, clearOf) {
-  const cols = [0xffffff, 0x1d2b4f, 0xd62828, 0x2f8a55, 0xf2a516, 0x333333, 0x7d5ba6, 0x3a86ff];
-  const spots = [];
-  for (let t = 0; t < 120 && spots.length < 48; t++) {
-    const s = -4 - r() * 60, extra = r() * 2.5;
+// Spectators along the fence by the main straight: most cheer (more when karts pass),
+// some film on their phones, some just watch.
+function addSpectators(crowd, track, r, out, off, clearOf, shirt) {
+  let n = 0;
+  for (let t = 0; t < 140 && n < 52; t++) {
+    const s = -4 - r() * 58, extra = r() * 2.6;
     const p = track.pointAt(s, out * (off + extra));
-    if (!clearOf(p.x, p.z, off - 0.5)) continue;
-    // Face the track (local +z of a person = forward).
-    spots.push({ x: p.x, z: p.z, yaw: -p.heading + (out < 0 ? 0 : Math.PI) + (r() - 0.5) * 0.8, color: cols[Math.floor(r() * cols.length)], scale: 0.92 + r() * 0.16 });
+    // clearOf(…, need) tests distance > halfWidth + need; spectators stand just behind the fence.
+    if (!clearOf(p.x, p.z, off - track.halfWidth - 0.6)) continue;
+    const roll = r();
+    crowd.add({ x: p.x, z: p.z, yaw: -p.heading + (out < 0 ? Math.PI / 2 : -Math.PI / 2) + (r() - 0.5) * 0.6, color: shirt(), scale: 0.9 + r() * 0.18, kind: roll < 0.6 ? 'cheer' : roll < 0.78 ? 'phone' : 'stand' });
+    n++;
   }
-  return buildPeople(spots);
 }
 
 // Flags on poles by the start line; the cloth waves in the vertex shader.

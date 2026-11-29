@@ -78,8 +78,8 @@ export class GameRenderer {
     this.scene.add(this.hemi);
     // Pool of floodlight spots repositioned to the poles nearest the camera at night.
     this.spots = [];
-    for (let k = 0; k < 8; k++) {
-      const sp = new THREE.SpotLight(0xfff2dc, 0, 90, 0.75, 0.6, 1.2);
+    for (let k = 0; k < 12; k++) {
+      const sp = new THREE.SpotLight(0xfff2dc, 0, 75, 0.95, 0.75, 1.3);
       this.scene.add(sp, sp.target);
       this.spots.push(sp);
     }
@@ -372,8 +372,8 @@ export class GameRenderer {
     s.environmentIntensity = on ? 0.35 : 0.45;
     if (on) {
       s.fog = new THREE.FogExp2(0x07090f, 0.0016);
-      this.sun.color.set(0xf3efe6); this.sun.intensity = 0.7; // overhead floodlight key (shadows)
-      this.hemi.color.set(0x2a3350); this.hemi.groundColor.set(0x0c0d10); this.hemi.intensity = 0.22;
+      this.sun.color.set(0xf3efe6); this.sun.intensity = 0.9; // overhead floodlight key (shadows)
+      this.hemi.color.set(0x3a4560); this.hemi.groundColor.set(0x14161b); this.hemi.intensity = 0.32;
       this.renderer.toneMappingExposure = 0.95;
     } else {
       s.fog = new THREE.Fog(0xa9bfd3, 350, 2200);
@@ -381,7 +381,21 @@ export class GameRenderer {
       this.hemi.color.set(0xcfe3ff); this.hemi.groundColor.set(0x4c5a32); this.hemi.intensity = 0.45;
       this.renderer.toneMappingExposure = 0.62;
     }
-    if (this.circuit) for (const e of this.circuit.night.emissives) e.mat.emissiveIntensity = on ? e.on : (e.off ?? 0);
+    if (this.circuit) {
+      for (const e of this.circuit.night.emissives) e.mat.emissiveIntensity = on ? e.on : (e.off ?? 0);
+      if (this.circuit.night.glow) this.circuit.night.glow.opacity = on ? 0.75 : 0;
+      // Matte surfaces under the floodlights: no glossy hot-spots on the asphalt and lines.
+      this.circuit.group.traverse((o) => {
+        if (o.name !== 'asphalt' || !o.material) return;
+        const m = o.material;
+        m.userData.dayRough ??= m.roughnessMap;
+        m.roughnessMap = on ? null : m.userData.dayRough;
+        m.roughness = on ? 0.96 : 1;
+        m.envMapIntensity = on ? 0.15 : 1;
+        m.normalScale.set(on ? 0.35 : 0.6, on ? 0.35 : 0.6);
+        m.needsUpdate = true;
+      });
+    }
     for (const sp of this.spots) sp.intensity = 0;
     if (this.bloom) this._tuneBloom();
   }
@@ -472,6 +486,13 @@ export class GameRenderer {
     this._updateLights(focus);
     if (this.sky.material.uniforms.time) this.sky.material.uniforms.time.value += dt;
     if (this.uTime) this.uTime.value += dt;
+    // Animate the venue crowd (cheering reacts to nearby karts).
+    if (this.circuit?.crowd) {
+      this._crowdT = (this._crowdT || 0) + dt;
+      this.circuit.crowd.update(this._crowdT, dt, this._kartList || (this._kartList = []));
+      this._kartList.length = 0;
+      for (const [k] of this.kartObjs) if (!k.isGhost) this._kartList.push(k);
+    }
     if (this.blurPass) {
       const v = focus ? Math.abs(focus.u) : 0;
       const target = mode === 'chase' || mode === 'tv' ? 0 : Math.max(0, (v - 12) / 10) * 0.6;
@@ -702,7 +723,7 @@ export class GameRenderer {
         if (!f) { sp.intensity = 0; return; }
         sp.position.set(f.x, 11, f.z);
         sp.target.position.set(f.x + (f.tx - f.x) * 1.4, 0, f.z + (f.tz - f.z) * 1.4);
-        sp.intensity = 190;
+        sp.intensity = 230;
       });
     }
   }

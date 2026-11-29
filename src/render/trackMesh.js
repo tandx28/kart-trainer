@@ -251,35 +251,52 @@ export function buildCircuit(track, opts = {}) {
     group.add(pm);
   }
 
-  // Floodlight poles every ~45 m around the outside.
+  // Floodlight poles every ~36 m along the whole lap, alternating sides where there is
+  // room behind the tyres (so infield sections are lit too, not only the outer perimeter).
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.7, roughness: 0.4 });
   const headMat = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xfff3d6, emissiveIntensity: 0, roughness: 0.3 });
-  night.emissives.push({ mat: headMat, on: 6 });
-  let lastS = -1e9;
+  night.emissives.push({ mat: headMat, on: 9 });
   const floods = [];
-  for (const p of fencePts) {
-    const s = track.s[p.i];
-    if (s - lastS < 45) continue;
-    lastS = s;
-    const d = p.side * 1.2;
-    const x = p.x + track.nx[p.i] * d, z = p.z + track.nz[p.i] * d;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 11, 8), poleMat);
-    pole.position.set(x, 5.5, z);
-    pole.castShadow = true;
-    group.add(pole);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 0.5), headMat);
-    head.position.set(x - track.nx[p.i] * p.side * 0.4, 11, z - track.nz[p.i] * p.side * 0.4);
-    head.lookAt(track.x[p.i], 0, track.z[p.i]);
-    group.add(head);
-    floods.push({ x, z, tx: track.x[p.i], tz: track.z[p.i], head });
+  const poleGeo = new THREE.CylinderGeometry(0.09, 0.14, 11, 8), headGeo = new THREE.BoxGeometry(1.4, 0.35, 0.5);
+  const placed = [];
+  let lastS = -1e9, flip = 1;
+  for (let i = 0; i < track.n; i += 4) {
+    const s0 = track.s[i];
+    if (s0 - lastS < 36) continue;
+    for (const side of [flip, -flip]) {
+      const clear = side > 0 ? track.clearR[i] : track.clearL[i];
+      if (clear < 2.2) continue;
+      const d = side * (hw + clear + 1.6);
+      const x = track.x[i] + track.nx[i] * d, z = track.z[i] + track.nz[i] * d;
+      if (placed.some(([px, pz]) => (px - x) ** 2 + (pz - z) ** 2 < 20 * 20)) continue;
+      // Keep poles off other sections of the track.
+      let ok = true;
+      for (let j = 0; j < track.n; j += 6) if ((track.x[j] - x) ** 2 + (track.z[j] - z) ** 2 < (hw + 1.2) ** 2) { ok = false; break; }
+      if (!ok) continue;
+      placed.push([x, z]);
+      const pole = new THREE.Mesh(poleGeo, poleMat);
+      pole.position.set(x, 5.5, z); pole.castShadow = true; group.add(pole);
+      const head = new THREE.Mesh(headGeo, headMat);
+      head.position.set(x - track.nx[i] * side * 0.4, 11, z - track.nz[i] * side * 0.4);
+      head.lookAt(track.x[i], 0, track.z[i]);
+      group.add(head);
+      floods.push({ x, z, tx: track.x[i], tz: track.z[i], head });
+      lastS = s0; flip = -flip;
+      break;
+    }
   }
+  // Soft glow sprites on the lamp heads (visible at night only).
+  const glowMat = new THREE.SpriteMaterial({ map: TX.glowSprite(), color: 0xfff1d6, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 });
+  night.glow = glowMat;
+  for (const f of floods) { const sp = new THREE.Sprite(glowMat); sp.position.copy(f.head.position); sp.scale.setScalar(4.5); group.add(sp); }
   night.floods = floods;
 
   // --- Venue: sandy infield, pond, café with viewing deck, canopy, car park, road,
   // pines, spectators, flags, gantry, hills (see venue.js) ---
   const outsideSide = track.clearL[0] >= track.clearR[0] ? -1 : 1;
   const clr0 = outsideSide < 0 ? track.clearL[0] : track.clearR[0];
-  if (!(opts.scenery?.indoor)) group.add(buildVenue(track, night, { seed: opts.seed, signText: opts.trackName, timeUniform: opts.timeUniform, pond: opts.scenery?.pond !== false }));
+  let crowd = null;
+  if (!(opts.scenery?.indoor)) { const venue = buildVenue(track, night, { seed: opts.seed, signText: opts.trackName, timeUniform: opts.timeUniform, pond: opts.scenery?.pond !== false }); group.add(venue); crowd = venue.userData.crowd; }
 
   // Trackside advertising boards on the outside of the main straight.
   const boards = ['KART TRAINER', 'LEARN THE LINE', 'BRAKE LATE', 'APEX', opts.trackName ?? 'CIRCUIT'];
@@ -298,7 +315,7 @@ export function buildCircuit(track, opts = {}) {
   const scen = buildScenery(track, night, opts.seed ?? 1, opts.scenery ?? {});
   group.add(scen);
 
-  return { group, night, barrier };
+  return { group, night, barrier, crowd };
 }
 
 function tyreStackGeometry() {
@@ -330,7 +347,8 @@ function buildScenery(track, night, seed, cfg) {
   }
   const far = (x, z, dmin) => {
     for (let i = 0; i < track.n; i += 4) if ((track.x[i] - x) ** 2 + (track.z[i] - z) ** 2 < dmin * dmin) return false;
-    return true;
+    // Not inside the venue's building / paddock / car-park zones (set by venue.js).
+    return !(track.noTreeZones || []).some((zn) => (zn.x - x) ** 2 + (zn.z - z) ** 2 < zn.r * zn.r);
   };
   // Palm trees.
   const trunkGeo = new THREE.CylinderGeometry(0.16, 0.24, 1, 7, 6);

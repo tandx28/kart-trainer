@@ -1040,7 +1040,7 @@ export class Game {
     }
     this.hud.update(dt, {
       pos, lap, time: lapT, delta, best: st.bestLap ?? s.record?.time, last: st.lastLap?.time, target: s.def.targets[s.spec.id],
-      speed, unit: (units === 'mph' ? 'mph' : 'km/h') + (s.reversing ? ' · R' : ''), rpm: p.rpm, sectors,
+      speed, unit: (units === 'mph' ? 'mph' : 'km/h') + (s.reversing ? ' · R' : '') + (p.pitLimiter ? ' · PIT' : ''), rpm: p.rpm, sectors,
       // g: lateral (right +) and longitudinal (accelerating +, braking -), smoothed.
       pedals: (() => {
         const sm = (this._gsm ||= { x: 0, y: 0 });

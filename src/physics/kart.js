@@ -89,7 +89,8 @@ export class Kart {
 
     // Drive force: power-limited with a governor near top speed (DRS raises it).
     const drsMul = this.drsActive ? 1.08 : 1;
-    const vTop = s.topSpeed * drsMul * (1 - 0.12 * Math.min(1, dmg.rear));
+    // Pit-lane speed limiter: 25 km/h.
+    const vTop = this.pitLimiter ? 25 / 3.6 : s.topSpeed * drsMul * (1 - 0.12 * Math.min(1, dmg.rear));
     const power = s.hp * 745.7 * 0.95 * powerMul * drsMul;
     const absU = Math.abs(u);
     let drive = 0;
@@ -140,9 +141,11 @@ export class Kart {
     const roll = -sgnU * (s.crr + (surf?.drag ?? 0) * Math.min(1, absU / 4)) * m * G;
     const aero = -0.5 * 1.2 * s.cdA * (this.draft ?? 1) * u * absU; // draft < 1 in a slipstream
     const scrub = -sgnU * 0.07 * Math.abs(fyR);
+    // Pit limiter also slows a kart that enters too fast (about 0.35 g of engine braking).
+    const limiterDrag = this.pitLimiter && u > vTop + 0.3 ? -m * 3.5 : 0;
 
     const cosD = Math.cos(delta), sinD = Math.sin(delta);
-    const fx = fxR - fyF * sinD + roll + aero + scrub;
+    const fx = fxR - fyF * sinD + roll + aero + scrub + limiterDrag;
     const fy = fyF * cosD + fyR;
     const mz = a * fyF * cosD - b * fyR;
 

@@ -370,6 +370,54 @@ export class TrackModel {
   // driving surface of any section of the circuit.
   get stacks() { return (this._stacks ||= this._buildStacks()); }
 
+  // ---- Pit lane (drivable) ----
+  // Laid out on the outside of the straight before the start line, in track (s, d)
+  // coordinates: an entry ramp from the track edge to the pit lane, the lane through the
+  // paddock apron, and an exit ramp back to the track. Shared by physics (surface, tyre
+  // gaps, speed limiter) and rendering (venue.js) so they always match.
+  get pit() {
+    if (this._pit !== undefined) return this._pit;
+    if (this.def.indoor || this.def.pit === false) return (this._pit = null);
+    const i0 = this.indexAt(0);
+    const out = this.clearL[i0] >= this.clearR[i0] ? -1 : 1;
+    const clr0 = out < 0 ? this.clearL[i0] : this.clearR[i0];
+    const hw = this.halfWidth;
+    const wallOff = hw + clr0 + 1.4; // paddock pit wall line (|d|)
+    const p = {
+      out, clr0, wallOff,
+      laneOff: wallOff + 4.7, laneHalf: 2.2,
+      sEntry0: -128, sEntry1: -110, sLane1: -66, sExit1: -50, // relative to the start line
+      apron: { s0: -111, s1: -65, d0: wallOff + 0.3, d1: wallOff + 16 },
+      paddockS: -88,
+    };
+    return (this._pit = p);
+  }
+
+  // Signed distance along the lap from the start line, wrapped to (-L/2, L/2].
+  relS(s) { let r = this.wrapS(s); if (r > this.length / 2) r -= this.length; return r; }
+
+  // Pit-lane centre |d| at relative s (smooth ramps), or null outside the lane's range.
+  pitCentre(rs) {
+    const p = this.pit;
+    if (!p || rs < p.sEntry0 || rs > p.sExit1) return null;
+    const sm = (t) => t * t * (3 - 2 * t);
+    const edge = this.halfWidth - 1.2;
+    if (rs < p.sEntry1) return edge + (p.laneOff - edge) * sm((rs - p.sEntry0) / (p.sEntry1 - p.sEntry0));
+    if (rs > p.sLane1) return p.laneOff + (edge - p.laneOff) * sm((rs - p.sLane1) / (p.sExit1 - p.sLane1));
+    return p.laneOff;
+  }
+
+  // Is the point (s, d) on the pit lane or the paddock apron?
+  inPit(s, d) {
+    const p = this.pit;
+    if (!p || Math.sign(d) !== p.out) return false;
+    const rs = this.relS(s), ad = Math.abs(d);
+    const c = this.pitCentre(rs);
+    if (c !== null && Math.abs(ad - c) < p.laneHalf + 0.3 && ad > this.halfWidth - 0.2) return true;
+    const a = p.apron;
+    return rs > a.s0 && rs < a.s1 && ad > a.d0 && ad < a.d1;
+  }
+
   _buildStacks() {
     const hw = this.halfWidth, R = STACK_R, n = this.n;
     const cg = new Map(), cell = 4;
@@ -402,6 +450,12 @@ export class TrackModel {
         const d = side * (hw + clear + R + 0.01);
         const x = this.x[i] + this.nx[i] * d, z = this.z[i] + this.nz[i] * d;
         if (tooClose(x, z)) continue;
+        // Leave openings in the tyre wall where the pit ramps cross it.
+        if (this.pit && side === this.pit.out) {
+          const c = this.pitCentre(this.relS(this.s[i]));
+          const rs = this.relS(this.s[i]);
+          if (c !== null && (rs < this.pit.sEntry1 + 3 || rs > this.pit.sLane1 - 3)) continue;
+        }
         if (centreDist(x, z) < hw + R + 0.3) continue; // would intrude on a track surface
         const k = occKey(x, z);
         if (!occ.has(k)) occ.set(k, []);

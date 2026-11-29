@@ -138,6 +138,21 @@ export class AudioEngine {
     const kf = ctx.createBiquadFilter(); kf.type = 'lowpass'; kf.frequency.value = 180;
     this.kerbG = ctx.createGain(); this.kerbG.gain.value = 0;
     this.kerbOsc.connect(kf).connect(this.kerbG).connect(this.busSfx); this.kerbOsc.start();
+    // Off-track: gravelly crunch (band-passed noise with random grain modulation) and a low
+    // chassis rumble from the uneven ground, separate from the kerb buzz.
+    this.dirt = ctx.createBufferSource(); this.dirt.buffer = this.noise; this.dirt.loop = true;
+    const df = ctx.createBiquadFilter(); df.type = 'bandpass'; df.frequency.value = 650; df.Q.value = 0.9;
+    const dGrain = ctx.createGain(); dGrain.gain.value = 0.5;
+    const grainOsc = ctx.createOscillator(); grainOsc.type = 'sawtooth'; grainOsc.frequency.value = 17;
+    const grainAmt = ctx.createGain(); grainAmt.gain.value = 0.45;
+    grainOsc.connect(grainAmt).connect(dGrain.gain); grainOsc.start();
+    this.dirtG = ctx.createGain(); this.dirtG.gain.value = 0;
+    this.dirt.connect(df).connect(dGrain).connect(this.dirtG).connect(this.busSfx); this.dirt.start();
+    this.dirtF = df; this.grainOsc = grainOsc;
+    this.rumble = ctx.createBufferSource(); this.rumble.buffer = this.brown; this.rumble.loop = true;
+    const rf = ctx.createBiquadFilter(); rf.type = 'lowpass'; rf.frequency.value = 120;
+    this.rumbleG = ctx.createGain(); this.rumbleG.gain.value = 0;
+    this.rumble.connect(rf).connect(this.rumbleG).connect(this.busSfx); this.rumble.start();
     // Wind.
     this.wind = ctx.createBufferSource(); this.wind.buffer = this.noise; this.wind.loop = true;
     const wf = ctx.createBiquadFilter(); wf.type = 'lowpass'; wf.frequency.value = 700;
@@ -216,6 +231,13 @@ export class AudioEngine {
     this.kerbG.gain.setTargetAtTime(mute * (player?.kerb ? 0.3 * Math.min(1, sp / 8) : 0), t, 0.02);
     this.kerbOsc.frequency.setTargetAtTime(14 + sp * 1.8, t, 0.05);
     this.windG.gain.setTargetAtTime(mute * Math.min(0.12, sp * sp * 0.00035), t, 0.1);
+    const offTrack = player && player.surface === 'grass' && sp > 0.8;
+    const k = Math.min(1, sp / 10);
+    this.dirtG.gain.setTargetAtTime(mute * (offTrack ? 0.22 * k : 0), t, 0.05);
+    this.dirtF.frequency.setTargetAtTime(450 + sp * 22, t, 0.1);
+    this.grainOsc.frequency.setTargetAtTime(8 + sp * 1.6, t, 0.1);
+    this.rumbleG.gain.setTargetAtTime(mute * (offTrack ? 0.9 * k : 0), t, 0.05);
+    if (offTrack) this.sqG.gain.setTargetAtTime(0, t, 0.05); // no tyre squeal on loose ground
   }
 
   impact(strength) {

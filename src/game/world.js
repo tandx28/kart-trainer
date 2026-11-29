@@ -11,6 +11,7 @@ export const PHYS_DT = 1 / 240;
 
 const SURF = {
   asphalt: { grip: 1, drag: 0 },
+  pit: { grip: 0.98, drag: 0 },
   kerb: { grip: 0.94, drag: 0.01 },
   grass: { grip: 0.55, drag: 0.24 },
 };
@@ -117,6 +118,7 @@ export class World {
     const st = k.state, tr = this.track;
     const d = st.proj.d, ad = Math.abs(d), hw = tr.halfWidth;
     if (ad <= hw) return 'asphalt';
+    if (tr.inPit(st.proj.s, d)) return 'pit';
     const sides = tr.kerbSides(st.proj.i);
     if (ad <= hw + 1.0 && (d > 0 ? sides.right : sides.left)) return 'kerb';
     return 'grass';
@@ -172,6 +174,7 @@ export class World {
       st.surface = surf;
       k.surface = surf;
       k.kerb = surf === 'kerb' ? 1 : 0;
+      k.pitLimiter = surf === 'pit';
       k.step(dt, SURF[surf]);
       tr.project(k.x, k.z, st.proj.i, st.proj);
       this._barrier(k);
@@ -243,7 +246,20 @@ export class World {
     const tmp = (this._tmpP ||= {});
     tr.project(k.x, k.z, st.proj.i, tmp);
     const i = tmp.i, limR = tr.halfWidth + tr.clearR[i] + 1.4, limL = -(tr.halfWidth + tr.clearL[i] + 1.4);
-    if (tmp.d > limR) this._resolve(k, k.x, k.z, 0, -tr.nx[i], -tr.nz[i], tmp.d - limR, 0.2, 0.2);
+    if (tr.inPit(tmp.s, tmp.d) || (tr.pit && Math.sign(tmp.d) === tr.pit.out && tr.pitCentre(tr.relS(tmp.s)) !== null)) {
+      // In the pit area: collide with paddock obstacles (parked karts, booth, racks) only.
+      for (const ob of tr.obstacles || []) {
+        for (let e = 0; e < 6; e++) {
+          const cx = c[e * 2], cz = c[e * 2 + 1];
+          let dx = cx - ob.x, dz = cz - ob.z;
+          const d2 = dx * dx + dz * dz, minD = r + ob.r;
+          if (d2 >= minD * minD || d2 < 1e-9) continue;
+          const dd = Math.sqrt(d2); dx /= dd; dz /= dd;
+          const vn = this._resolve(k, cx, cz, r, dx, dz, minD - dd, 0.2, 0.15);
+          if (vn > 0 && (!hit || vn > hit.vn)) hit = { vn, nx: dx, nz: dz, x: ob.x + dx * ob.r, z: ob.z + dz * ob.r, zone: 'front' };
+        }
+      }
+    } else if (tmp.d > limR) this._resolve(k, k.x, k.z, 0, -tr.nx[i], -tr.nz[i], tmp.d - limR, 0.2, 0.2);
     else if (tmp.d < limL) this._resolve(k, k.x, k.z, 0, tr.nx[i], tr.nz[i], limL - tmp.d, 0.2, 0.2);
     if (hit) this._impact(k, hit.vn, hit.nx, hit.nz, 'barrier', hit.zone, null, hit.x, hit.z);
   }
@@ -310,7 +326,7 @@ export class World {
     const st = k.state, tr = this.track, L = tr.length;
     const s = st.proj.s, prev = st.prevS ?? s;
     st.prevS = s;
-    const off = Math.abs(st.proj.d) > tr.halfWidth + 1.3;
+    const off = Math.abs(st.proj.d) > tr.halfWidth + 1.3 && st.surface !== 'pit';
     st.offTrack = off;
     if (off) st.valid = false;
     // Sector checkpoints at thirds; a lap only counts after both are passed in order.
