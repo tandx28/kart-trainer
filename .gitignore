@@ -7,3 +7,4 @@ reference/*.webp
 reference/*.json
 reference/*.wav
 .claude/
+pitch/
