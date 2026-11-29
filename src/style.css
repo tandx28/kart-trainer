@@ -155,3 +155,4 @@ table.controls td:first-child { font-family: var(--font); }
 .tut-step { color: var(--accent); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; }
 .tut-text { font-size: 18px; margin: 6px 0 8px; line-height: 1.45; }
 .tut-hint { color: var(--muted); font-size: 12px; }
+.players li.me { color: var(--accent); }

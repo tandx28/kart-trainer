@@ -10,6 +10,7 @@ import { AudioEngine } from '../audio/audio.js';
 import { Menu, el, button, cycler, slider } from '../ui/menu.js';
 import { Hud, fmtTime, fmtDelta } from '../ui/hud.js';
 import * as Store from './storage.js';
+import { Net, cleanName, validCode } from '../net/net.js';
 import { sampleFrames, timeAtS } from './ghost.js';
 import { ReplayRecorder, ReplayPlayer, buildTvCams, selectTvCam } from './replay.js';
 
@@ -150,13 +151,14 @@ export class Game {
     const pl = pause.querySelector('.list');
     pl.append(button('Resume', () => this.resume(), 'primary'));
     pl.append(button('Replay', () => this.startReplay('pause')));
-    pl.append(button('Restart', () => { this.menu.clear(); this.startSession(); }));
+    const pauseRestart = button('Restart', () => { this.menu.clear(); this.startSession(); });
+    pl.append(pauseRestart);
     pl.append(button('Settings', () => this.menu.push(S.settings)));
     pl.append(button('Controls', () => this.menu.push(S.controls)));
     const skipTut = button('Skip tutorial', () => { this._tutorialSeen(); this.toMainMenu(); }, 'back');
     pl.append(skipTut);
     pl.append(button('Main Menu', () => this.toMainMenu(), 'danger'));
-    S.pause = { el: pause, onBack: () => this.resume(), onShow: () => { skipTut.style.display = this.session?.mode === 'tutorial' ? '' : 'none'; } };
+    S.pause = { el: pause, onBack: () => this.resume(), onShow: () => { skipTut.style.display = this.session?.mode === 'tutorial' ? '' : 'none'; pauseRestart.style.display = this.online ? 'none' : ''; } };
 
     // Settings.
     const set = this._screen('menu-settings');
@@ -208,20 +210,161 @@ export class Game {
     const res = this._screen('menu-results');
     const rsl = res.querySelector('.list');
     rsl.append(button('Watch replay', () => this.startReplay('results'), 'primary'));
-    rsl.append(button('Restart', () => { this.menu.clear(); this.startSession(); }));
+    this.restartBtn = button('Restart', () => {
+      if (this.online) { this.online = null; this.net?.endRace(); this.menu.clear(); this.state = 'menu'; this.hud.show(false); this._loadPreview(this.cfg.track); this.menu.push(this.screens.main); this.menu.push(this.screens.online); this.menu.push(this.screens.lobby); return; }
+      this.menu.clear(); this.startSession();
+    });
+    rsl.append(this.restartBtn);
     rsl.append(button('Main Menu', () => this.toMainMenu(), 'danger'));
     S.results = { el: res, onBack: () => this.toMainMenu() };
   }
 
-  // Online multiplayer: networking (src/net/net.js) and world support are in place; the
-  // lobby and race integration are not finished yet, so the screen says so for now.
+  // ---------- Online multiplayer ----------
   _buildOnlineScreens() {
     const S = this.screens;
     const on = this._screen('menu-online');
-    on.querySelectorAll('.field').forEach((f) => { f.style.display = 'none'; });
-    on.querySelector('.mp-status').textContent = 'Online multiplayer is under construction and will arrive in the next update.';
-    on.querySelector('.list').append(button('Back', () => this.menu.pop(), 'back'));
-    S.online = { el: on, onBack: () => this.menu.pop() };
+    const nameIn = on.querySelector('#mp-name'), codeIn = on.querySelector('#mp-code');
+    nameIn.value = this.settings.playerName || 'Driver-' + String(1000 + Math.floor(Math.random() * 9000));
+    codeIn.addEventListener('input', () => { codeIn.value = codeIn.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); });
+    nameIn.addEventListener('change', () => { this.settings.playerName = cleanName(nameIn.value); nameIn.value = this.settings.playerName; this.saveSettings(); });
+    const ol = on.querySelector('.list');
+    ol.append(button('Host a race', () => this._mpHost(), 'primary'));
+    ol.append(button('Join race with code', () => this._mpJoin(), 'nav'));
+    ol.append(button('Back', () => this.menu.pop(), 'back'));
+    S.online = { el: on, onBack: () => this.menu.pop(), onShow: () => this._mpStatus('') };
+
+    const lb = this._screen('menu-lobby');
+    const ll = lb.querySelector('.list');
+    const lo = (this.lobbyCfg = { track: this.cfg.track, kart: this.cfg.kart, laps: 5 });
+    const push = () => this.net?.setLobbySettings({ ...lo });
+    this.lobbyRows = {
+      track: cycler('Track', () => TRACKS.map((t) => t.id), () => lo.track, (v) => { lo.track = v; push(); }, (v) => TRACK_BY_ID[v].fullName),
+      kart: cycler('Kart', KART_IDS, () => lo.kart, (v) => { lo.kart = v; push(); }, (v) => KART_SPECS[v].name),
+      laps: cycler('Laps', [3, 4, 5, 6, 8, 10], () => lo.laps, (v) => { lo.laps = v; push(); }),
+      start: button('Start race', () => this._mpStartRace(), 'primary'),
+    };
+    Object.values(this.lobbyRows).forEach((r) => ll.append(r));
+    ll.append(button('Leave', () => this._mpLeave(), 'danger'));
+    S.lobby = { el: lb, onBack: () => this._mpLeave(), onShow: () => this._mpLobbyUi() };
+  }
+
+  _mpStatus(t) { for (const id of ['menu-online', 'menu-lobby']) this._screen(id).querySelector('.mp-status').textContent = t; }
+
+  _mpNet() {
+    if (this.net) return this.net;
+    const net = (this.net = new Net());
+    net.on.status = (t) => this._mpStatus(t);
+    net.on.lobby = () => { if (this.menu.current === this.screens.lobby) this._mpLobbyUi(); };
+    net.on.start = (info) => this._startOnline(info);
+    net.on.closed = (t) => { if (this.online || this.menu.current === this.screens.lobby) { this.toMainMenu(); this._mpStatus(t); this.hud.message(t, 'warn', 3); } };
+    net.on.left = (id) => { const k = this.online?.remotes.get(id); if (k) { k.hidden = true; k.x = 1e5; } };
+    return net;
+  }
+
+  async _mpHost() {
+    const name = this._mpName();
+    this._mpStatus('Creating race...');
+    try {
+      const net = this._mpNet();
+      await net.host(name);
+      net.setLobbySettings({ ...this.lobbyCfg });
+      this._mpStatus('Share the code with your friends.');
+      this.menu.push(this.screens.lobby);
+    } catch { /* status already shown */ }
+  }
+
+  async _mpJoin() {
+    const code = this._screen('menu-online').querySelector('#mp-code').value.trim().toUpperCase();
+    if (!validCode(code)) { this._mpStatus('Enter the 6-character race code from the host.'); return; }
+    this._mpStatus('Connecting...');
+    try {
+      await this._mpNet().join(code, this._mpName());
+      this._mpStatus('Connected. Waiting for the host to start.');
+      this.menu.push(this.screens.lobby);
+    } catch { /* status already shown */ }
+  }
+
+  _mpName() {
+    const n = cleanName(this._screen('menu-online').querySelector('#mp-name').value);
+    this.settings.playerName = n; this.saveSettings();
+    return n;
+  }
+
+  _mpLobbyUi() {
+    const net = this.net, lb = this._screen('menu-lobby');
+    if (!net) return;
+    lb.querySelector('#lobby-code').textContent = net.code || '------';
+    const ol = lb.querySelector('#lobby-players');
+    ol.replaceChildren(...net.players.map((p, i) => el('li', p.id === net.myId ? 'me' : '', p.name + (i === 0 ? ' (host)' : '') + (p.id === net.myId ? ' (you)' : ''))));
+    const host = net.isHost;
+    for (const [k, r] of Object.entries(this.lobbyRows)) r.style.display = host ? '' : 'none';
+    if (!host && net.settings?.track && TRACK_BY_ID[net.settings.track]) {
+      this._mpStatus(`Waiting for the host · ${TRACK_BY_ID[net.settings.track].fullName} · ${KART_SPECS[net.settings.kart]?.name ?? ''} · ${net.settings.laps} laps`);
+    }
+    this.lobbyRows.start.textContent = net.players.length > 1 ? `Start race (${net.players.length} drivers)` : 'Start race (waiting for friends)';
+    this.menu._apply?.();
+  }
+
+  _mpStartRace() {
+    const net = this.net;
+    if (!net?.isHost) return;
+    const msg = net.startRace();
+    this._startOnline(msg);
+  }
+
+  _mpLeave() {
+    this.net?.close();
+    this.online = null;
+    this.menu.pop();
+  }
+
+  // Start (or restart) an online race from the host's start message.
+  _startOnline(info) {
+    if (!TRACK_BY_ID[info.track] || !KART_SPECS[info.kart]) return;
+    const net = this.net;
+    this.cfg.track = info.track; this.cfg.kart = info.kart; this.cfg.laps = info.laps;
+    this.cfg.mode = 'race';
+    const prevOpp = this.cfg.opponents;
+    this.cfg.opponents = 0;
+    this.online = { grid: info.grid, remotes: new Map() };
+    this.startSession();
+    this.cfg.opponents = prevOpp;
+    const w = this.world, spec = KART_SPECS[info.kart];
+    const mySlot = Math.max(0, info.grid.indexOf(net.myId));
+    w.placeOnGrid(this.player, mySlot);
+    this.player.name = net.name;
+    info.grid.forEach((id, slot) => {
+      if (id === net.myId) return;
+      const p = net.players.find((q) => q.id === id);
+      const k = w.addKart(spec, { name: p ? p.name : 'Driver', color: AI_COLORS[slot % AI_COLORS.length] });
+      k.remote = true; k.netId = id;
+      w.placeOnGrid(k, slot);
+      this.gfx.addKart(k, { helmet: AI_COLORS[(slot + 3) % 8] });
+      this.online.remotes.set(id, k);
+    });
+    this.session.goT = 6; // same light sequence on every client
+    this.recorder = new ReplayRecorder(w.karts);
+    this.hud.message(`Online race · ${info.laps} laps · ${info.grid.length} drivers`, '', 3);
+  }
+
+  // Apply interpolated network states to remote karts and send ours.
+  _onlineSync(dt) {
+    const net = this.net, on = this.online;
+    if (!net || !on) return;
+    const now = performance.now();
+    for (const [id, k] of on.remotes) {
+      const s = net.sample(id, now);
+      if (!s || k.hidden) continue;
+      k.x = s.x; k.z = s.z; k.h = s.h; k.px = s.x; k.pz = s.z; k.ph = s.h;
+      k.u = s.u; k.v = s.v; k.r = s.r; k.delta = s.delta; k.steer = s.steer; k.throttle = s.throttle; k.rpm = s.rpm;
+      k.wheelRot += (s.u / 0.13) * dt;
+      const st = k.state;
+      st.lap = s.lap; st.progress = s.progress; st.bestLap = s.bestLap || null;
+      if (s.finished && !st.finished) { st.finished = true; st.finishTime = s.finishTime; }
+      this.world.track.project(k.x, k.z, st.proj.i, st.proj);
+    }
+    const st = this.player.state, go = this.session?.goAt ?? 0;
+    net.sendState(this.player, { ...st, finishTime: st.finished ? st.finishTime - go : 0 });
   }
 
   _modeInfo(m) {
@@ -452,6 +595,7 @@ export class Game {
   }
 
   toMainMenu() {
+    if (this.online || this.net) { this.net?.close(); this.online = null; }
     this.menu.clear();
     this.tut = null;
     this.ui.querySelector('#tut').classList.remove('show');
@@ -466,6 +610,7 @@ export class Game {
 
   _showResults() {
     const s = this.session, w = this.world;
+    this.restartBtn.textContent = this.online ? 'Back to lobby' : 'Restart';
     s.resultsShown = true;
     const box = this.screens.results.el.querySelector('.info');
     const title = this.screens.results.el.querySelector('h1');
@@ -475,7 +620,7 @@ export class Game {
       const hd = el('tr'); ['Pos', 'Driver', 'Total', 'Best lap'].forEach((h) => hd.append(el('th', '', h))); tbl.append(hd);
       w.standings().forEach((k, i) => {
         const tr = el('tr', k === this.player ? 'me' : '');
-        const total = k.state.finished ? fmtTime(k.state.finishTime - (s.goAt ?? 0)) : `${gapText(w.standings()[0], k, w.track.length / s.def.targets[s.spec.id], w.track.length)} (running)`;
+        const total = k.state.finished ? fmtTime(k.remote ? k.state.finishTime : k.state.finishTime - (s.goAt ?? 0)) : `${gapText(w.standings()[0], k, w.track.length / s.def.targets[s.spec.id], w.track.length)} (running)`;
         [String(i + 1), k.name, total, fmtTime(k.state.bestLap)].forEach((c) => tr.append(el('td', '', c)));
         tbl.append(tr);
       });
@@ -554,7 +699,12 @@ export class Game {
 
     const w = this.world;
     let alpha = 1;
-    if (this.state === 'playing') {
+    if (this.online && (this.state === 'playing' || this.state === 'paused' || this.state === 'results')) this._onlineSync(dt);
+    if (this.state === 'paused' && this.online) {
+      // Online races can't be frozen: keep simulating with the kart braking.
+      this.player.setInputs(0, 1, 0);
+      alpha = this._simulate(dt);
+    } else if (this.state === 'playing') {
       this._playerControls(dt);
       alpha = this._simulate(dt);
       this._sessionLogic(dt);

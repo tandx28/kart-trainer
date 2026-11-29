@@ -7,7 +7,8 @@ const CSP = [
   "style-src 'self'",
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
-  "connect-src 'self'",
+  // PeerJS matchmaking broker (WebRTC signalling only; race data goes peer to peer).
+  "connect-src 'self' https://0.peerjs.com wss://0.peerjs.com",
   "font-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
