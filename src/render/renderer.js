@@ -364,6 +364,19 @@ export class GameRenderer {
     geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true; geo.attributes.uv.needsUpdate = true;
   }
 
+  // Compile every shader the scene can need (day and night sky included) without blocking
+  // the page where the browser supports parallel shader compilation. Called behind the
+  // loading screen so the first frame after it doesn't stall.
+  async precompile() {
+    const vis = [this.sky.visible, this.nightDome.visible];
+    this.sky.visible = true; this.nightDome.visible = true;
+    try {
+      if (this.renderer.compileAsync) await this.renderer.compileAsync(this.scene, this.camera);
+      else this.renderer.compile(this.scene, this.camera);
+    } catch { /* a failed pre-compile only means shaders compile on first use */ }
+    finally { [this.sky.visible, this.nightDome.visible] = vis; }
+  }
+
   setNight(on) {
     this.night = on;
     const s = this.scene;
@@ -372,12 +385,14 @@ export class GameRenderer {
     s.environment = on ? this.envNight : this.envDay;
     s.environmentIntensity = on ? 0.35 : 0.45;
     if (on) {
-      s.fog = new THREE.FogExp2(0x07090f, 0.0016);
+      // One fog object of one type for day and night: changing the fog type (or swapping
+      // material maps) recompiles every shader and froze the game for a moment.
+      (s.fog ||= new THREE.FogExp2(0, 0)).color.set(0x07090f); s.fog.density = 0.0016;
       this.sun.color.set(0xf3efe6); this.sun.intensity = 0.9; // overhead floodlight key (shadows)
       this.hemi.color.set(0x3a4560); this.hemi.groundColor.set(0x14161b); this.hemi.intensity = 0.32;
       this.renderer.toneMappingExposure = 0.95;
     } else {
-      s.fog = new THREE.Fog(0xa9bfd3, 350, 2200);
+      (s.fog ||= new THREE.FogExp2(0, 0)).color.set(0xa9bfd3); s.fog.density = 0.00042;
       this.sun.color.set(0xfff1dc); this.sun.intensity = 4.2;
       this.hemi.color.set(0xcfe3ff); this.hemi.groundColor.set(0x4c5a32); this.hemi.intensity = 0.45;
       this.renderer.toneMappingExposure = 0.62;
@@ -389,12 +404,10 @@ export class GameRenderer {
       this.circuit.group.traverse((o) => {
         if (o.name !== 'asphalt' || !o.material) return;
         const m = o.material;
-        m.userData.dayRough ??= m.roughnessMap;
-        m.roughnessMap = on ? null : m.userData.dayRough;
-        m.roughness = on ? 0.96 : 1;
+        // Uniform-only changes (no needsUpdate), so the switch costs no shader compile.
+        m.roughness = 1;
         m.envMapIntensity = on ? 0.15 : 1;
         m.normalScale.set(on ? 0.35 : 0.6, on ? 0.35 : 0.6);
-        m.needsUpdate = true;
       });
     }
     for (const sp of this.spots) sp.intensity = 0;

@@ -1,6 +1,6 @@
 // Game orchestration: menus, sessions (Tour, Practice, Real Session, Time Trial, Race),
 // the fixed-step simulation loop, player input, ghosts, records, HUD, audio and rumble.
-import { World, PHYS_DT, AI_TIERS } from './world.js';
+import { World, PHYS_DT, AI_TIERS, isTrackCached } from './world.js';
 import { AIDriver } from '../ai/aiDriver.js';
 import { KART_SPECS, KART_IDS } from '../physics/kartSpecs.js';
 import { TRACKS, TRACK_BY_ID } from '../tracks/index.js';
@@ -17,6 +17,17 @@ const now = () => performance.now();
 import { Net, cleanName, validCode } from '../net/net.js';
 import { sampleFrames, timeAtS } from './ghost.js';
 import { ReplayRecorder, ReplayPlayer, buildTvCams, selectTvCam } from './replay.js';
+
+const LOADING_TIPS = [
+  'Tip: brake in a straight line, then ease off the brake as you turn in.',
+  'Tip: a late apex lets you get on the throttle earlier on the exit.',
+  'Tip: rental karts brake on the rear axle only. Brake too hard and the rear locks.',
+  'Tip: smooth steering is faster. Every scrub of the front tyres costs speed.',
+  'Tip: turn on the Driving coach in Settings for brake and throttle cues.',
+  'Tip: hold B / Q to look behind you before you defend.',
+  'Tip: the guide learns from your fastest laps. Beat it and the line updates.',
+  'Tip: use the whole track on exit: let the kart run out to the kerb.',
+]
 
 const MODES = {
   tour: { name: 'Track Tour', desc: 'A guided lap at reduced speed. Each corner is explained as you approach it.' },
@@ -55,6 +66,9 @@ export class Game {
     this.screens = {};
     this._buildScreens();
     this._loadPreview(this.cfg.track);
+    // Warm every shader (day and night) while the splash screen is up, so the first
+    // Day/Night switch and the first session don't stall.
+    this.gfx.precompile();
     this._splash();
     requestAnimationFrame((t) => this._frame(t));
   }
@@ -102,7 +116,7 @@ export class Game {
     const list = main.querySelector('.list');
     list.append(button('Start Race', () => this.menu.push(S.start), 'primary'));
     list.append(button('Online Multiplayer', () => this.menu.push(S.online), 'nav'));
-    list.append(button('Tutorial', () => this.startTutorial(), 'nav'));
+    list.append(button('Tutorial', () => this.loadThen('Loading the tutorial…', () => this.startTutorial()), 'nav'));
     const tod = cycler('Time of day', [false, true], () => this.settings.night, (v) => this._setNight(v), (v) => (v ? 'Night' : 'Day'));
     tod.classList.add('tod');
     list.append(tod);
@@ -127,7 +141,7 @@ export class Game {
     // First launch: offer the tutorial.
     const wel = this._screen('menu-welcome');
     const wl = wel.querySelector('.list');
-    wl.append(button('Play the tutorial', () => { this._tutorialSeen(); this.startTutorial(); }, 'primary'));
+    wl.append(button('Play the tutorial', () => { this._tutorialSeen(); this.loadThen('Loading the tutorial…', () => this.startTutorial()); }, 'primary'));
     wl.append(button('Skip for now', () => { this._tutorialSeen(); this.menu.pop(); }, 'back'));
     S.welcome = { el: wel, onBack: () => { this._tutorialSeen(); this.menu.pop(); } };
 
@@ -140,7 +154,7 @@ export class Game {
     const setup = this._screen('menu-setup');
     const sl = setup.querySelector('.list');
     const rows = {
-      track: cycler('Track', () => TRACKS.map((t) => t.id), () => this.cfg.track, (v) => { this.cfg.track = v; this._loadPreview(v); this._updateSetupInfo(); }, (v) => TRACK_BY_ID[v].fullName),
+      track: cycler('Track', () => TRACKS.map((t) => t.id), () => this.cfg.track, (v) => { this.cfg.track = v; this._previewTrack(v); this._updateSetupInfo(); }, (v) => TRACK_BY_ID[v].fullName),
       kart: cycler('Kart', KART_IDS, () => this.cfg.kart, (v) => { this.cfg.kart = v; this._updateSetupInfo(); }, (v) => `${KART_SPECS[v].name} · ${KART_SPECS[v].hp} HP`),
       opponents: cycler('Opponents', [1, 2, 3, 4, 5, 6, 7], () => this.cfg.opponents, (v) => { this.cfg.opponents = v; }),
       tier: cycler('AI difficulty', TIER_IDS, () => this.cfg.tier, (v) => { this.cfg.tier = v; }, (v) => AI_TIERS[v].name),
@@ -150,7 +164,7 @@ export class Game {
       coach: cycler('Driving coach', [false, true], () => this.settings.coach, (v) => { this.settings.coach = v; this.saveSettings(); }, (v) => (v ? 'On (brake / lift / accelerate cues)' : 'Off')),
     };
     Object.values(rows).forEach((r) => sl.append(r));
-    sl.append(button('Start', () => this.startSession(), 'primary'));
+    sl.append(button('Start', () => this.loadThen('Loading track…', () => this.startSession()), 'primary'));
     sl.append(button('Back', () => this.menu.pop(), 'back'));
     this.setupRows = rows;
     S.setup = { el: setup, onBack: () => this.menu.pop(), onShow: () => this._updateSetupInfo() };
@@ -160,7 +174,7 @@ export class Game {
     const pl = pause.querySelector('.list');
     pl.append(button('Resume', () => this.resume(), 'primary'));
     pl.append(button('Replay', () => this.startReplay('pause')));
-    const pauseRestart = button('Restart', () => { this.menu.clear(); this.startSession(); });
+    const pauseRestart = button('Restart', () => this.loadThen('Restarting…', () => { this.menu.clear(); this.startSession(); }));
     pl.append(pauseRestart);
     pl.append(button('Settings', () => this.menu.push(S.settings)));
     pl.append(button('Controls', () => this.menu.push(S.controls)));
@@ -174,7 +188,7 @@ export class Game {
     const stl = set.querySelector('.list');
     const st = this.settings;
     const upd = (k) => (v) => { st[k] = v; this.saveSettings(); };
-    const gfxUpd = (k) => (v) => { st[k] = v; this.saveSettings(); this.gfx.applySettings(st); };
+    const gfxUpd = (k) => (v) => { st[k] = v; this.saveSettings(); this.loadThen('Applying graphics settings…', () => this.gfx.applySettings(st), { tip: false }); };
     stl.append(
       cycler('Graphics preset', ['low', 'medium', 'high', 'ultra'], () => st.quality, gfxUpd('quality'), (v) => v[0].toUpperCase() + v.slice(1)),
       cycler('FPS cap', [0, 60, 120, 144, 165, 240], () => st.fpsCap, upd('fpsCap'), (v) => (v ? `${v}` : 'Unlimited (display rate)')),
@@ -228,7 +242,7 @@ export class Game {
     rsl.append(button('Watch replay', () => this.startReplay('results'), 'primary'));
     this.restartBtn = button('Restart', () => {
       if (this.online) { this.online = null; this.net?.endRace(); this.menu.clear(); this.state = 'menu'; this.hud.show(false); this._loadPreview(this.cfg.track); this.menu.push(this.screens.main); this.menu.push(this.screens.online); this.menu.push(this.screens.lobby); return; }
-      this.menu.clear(); this.startSession();
+      this.loadThen('Restarting…', () => { this.menu.clear(); this.startSession(); });
     });
     rsl.append(this.restartBtn);
     rsl.append(button('Main Menu', () => this.toMainMenu(), 'danger'));
@@ -271,7 +285,7 @@ export class Game {
     const net = (this.net = new Net());
     net.on.status = (t) => this._mpStatus(t);
     net.on.lobby = () => { if (this.menu.current === this.screens.lobby) this._mpLobbyUi(); };
-    net.on.start = (info) => this._startOnline(info);
+    net.on.start = (info) => this.loadThen('Starting online race…', () => this._startOnline(info));
     net.on.closed = (t) => { if (this.online || this.menu.current === this.screens.lobby) { this.toMainMenu(); this._mpStatus(t); this.hud.message(t, 'warn', 3); } };
     net.on.left = (id) => { const k = this.online?.remotes.get(id); if (k) { k.hidden = true; k.x = 1e5; } };
     return net;
@@ -325,7 +339,7 @@ export class Game {
     const net = this.net;
     if (!net?.isHost) return;
     const msg = net.startRace();
-    this._startOnline(msg);
+    this.loadThen('Starting online race…', () => this._startOnline(msg));
   }
 
   _mpLeave() {
@@ -656,6 +670,41 @@ export class Game {
     this.hud.setMap(this.gfx.minimapPath());
   }
 
+  // ---------- Loading screen ----------
+  // Shows the loading screen, lets it paint, runs the (synchronous, possibly heavy) work,
+  // compiles any new shaders in the background, renders one frame behind the screen and
+  // only then fades it out, so the game never sits frozen on a half-drawn frame.
+  loadThen(text, work, { tip = true } = {}) {
+    if (this.loading) return;
+    const L = (this._loader ||= {
+      el: this.ui.querySelector('#loader'), text: this.ui.querySelector('.loader-text'), tip: this.ui.querySelector('.loader-tip'),
+    });
+    L.text.textContent = text;
+    L.tip.textContent = tip ? LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)] : '';
+    L.el.classList.add('show');
+    this.loading = true;
+    const t0 = performance.now();
+    const done = () => {
+      this.loading = false;
+      this.input.swallow();
+      // Let one real frame render under the screen (post-processing warms up), keep the
+      // screen up long enough not to flash, then fade it.
+      const wait = Math.max(0, 350 - (performance.now() - t0));
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => L.el.classList.remove('show'), wait)));
+    };
+    // Two frames so the screen is on the display before the main thread gets busy.
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(async () => {
+      try { work(); await this.gfx.precompile(); } catch (e) { console.error(e); }
+      done();
+    }, 0)));
+  }
+
+  // Track changes in menus: building a track the first time takes about a second.
+  _previewTrack(id) {
+    if (isTrackCached(id)) this._loadPreview(id);
+    else this.loadThen(`Building ${TRACK_BY_ID[id].fullName}…`, () => this._loadPreview(id));
+  }
+
   // ---------- Sessions ----------
   startSession() {
     const c = this.cfg, def = TRACK_BY_ID[c.track];
@@ -783,6 +832,7 @@ export class Game {
   // ---------- Loop ----------
   _frame(ts) {
     requestAnimationFrame((t) => this._frame(t));
+    if (this.loading) { this.last = ts; return; } // the loading screen is up: no sim, no render
     const cap = this.settings.fpsCap;
     if (cap && ts - this.lastRender < 1000 / cap - 1) return;
     let dt = (ts - this.last) / 1000;

@@ -20,6 +20,7 @@ const SURF = {
 // so they are computed once per track and shared by every World built on it. This makes
 // restarting a session or returning to the menu instant.
 const TRACK_CACHE = new Map();
+export const isTrackCached = (id) => TRACK_CACHE.has(id);
 function trackData(def) {
   let d = TRACK_CACHE.get(def.id);
   if (!d) {
