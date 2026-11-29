@@ -68,6 +68,12 @@ export function lineFromControls(track, off, step) {
     const p0 = off[(k - 1 + m) % m], p1 = off[k], p2 = off[(k + 1) % m], p3 = off[(k + 2) % m];
     offset[i] = 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
   }
+  return lineFromOffset(track, offset);
+}
+
+// Build a line from a full-resolution lateral offset array (one value per track point).
+export function lineFromOffset(track, offset) {
+  const n = track.n;
   const x = new Float64Array(n), z = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     x[i] = track.x[i] + track.nx[i] * offset[i];

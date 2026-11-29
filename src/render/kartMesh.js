@@ -466,12 +466,13 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
   const drivers = [], steering = [];
   const strapMat = new THREE.MeshStandardMaterial({ color: 0x2b2d31, roughness: 0.9 });
   seats.forEach(([sx, sz], k) => {
-    const prof = [[0.0, 0.0], [0.16, 0.01], [0.2, 0.08], [0.21, 0.32], [0.21, 0.52], [0.19, 0.55]].map(([r, y]) => new THREE.Vector2(r, y));
+    // Lower-back bucket (shoulder height) so the view behind isn't blocked by the seat.
+    const prof = [[0.0, 0.0], [0.16, 0.01], [0.2, 0.08], [0.21, 0.26], [0.2, 0.38], [0.18, 0.41]].map(([r, y]) => new THREE.Vector2(r, y));
     const shell = new THREE.Mesh(new THREE.LatheGeometry(prof, 28, Math.PI * 0.5, Math.PI), M.seat);
     shell.position.set(sx - 0.06, 0.12, sz); shell.rotation.z = 0.28; body.add(shell);
     // 4-point harness straps over the seat back.
     for (const s of [-1, 1]) {
-      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.42, 0.045), strapMat);
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.32, 0.045), strapMat);
       strap.position.set(sx - 0.175, 0.46, sz + s * 0.08); strap.rotation.z = 0.28; body.add(strap);
     }
     const st = buildSteering(sx, sz, V(fx - 0.12, 0.2, sz), M, accentMat);
@@ -485,13 +486,13 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
     }
   });
   // Roll bar behind the seat(s): twin uprights, rounded top, padded headrest, braces.
-  const rbZ = twin ? 0.5 : 0.17, rbX = rx + 0.02, rbTop = 1.22;
+  const rbZ = twin ? 0.5 : 0.17, rbX = rx + 0.02, rbTop = 1.08;
   body.add(bentTube([V(rbX, 0.3, -rbZ), V(rbX - 0.01, rbTop - 0.12, -rbZ), V(rbX - 0.015, rbTop, -rbZ * 0.6), V(rbX - 0.015, rbTop, rbZ * 0.6), V(rbX - 0.01, rbTop - 0.12, rbZ), V(rbX, 0.3, rbZ)], 0.02, cage));
-  body.add(rod(V(rbX - 0.005, 0.72, -rbZ), V(rbX - 0.005, 0.72, rbZ), 0.016, cage));
-  for (const s of [-1, 1]) body.add(rod(V(rbX, 0.72, s * rbZ), V(rx - 0.32, 0.34, s * (rbZ + 0.05)), 0.014, cage));
+  body.add(rod(V(rbX - 0.005, 0.66, -rbZ), V(rbX - 0.005, 0.66, rbZ), 0.016, cage));
+  for (const s of [-1, 1]) body.add(rod(V(rbX, 0.66, s * rbZ), V(rx - 0.32, 0.34, s * (rbZ + 0.05)), 0.014, cage));
   for (const [sx, sz] of seats) {
     const pad = new THREE.Mesh(new RoundedBoxGeometry(0.05, 0.3, 0.2, 3, 0.03), M.pad);
-    pad.position.set(rbX + 0.02, 0.95, sz); body.add(pad);
+    pad.position.set(rbX + 0.02, 0.86, sz); body.add(pad);
   }
 
   // ---- Wheels ----

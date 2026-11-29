@@ -97,6 +97,34 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
 - Pedal meters (throttle and actual brake pressure) and a g-force circle with a trail
 - The reference lap time on screen
 
+### Driving coach
+
+Turn it on in the race setup or in Settings (it is always on in the tutorial). Big cues tell
+you what to do next: **BRAKE NOW**, **KEEP BRAKING**, **BRAKE IN 8 m**, **LIFT**, **TURN IN**,
+**APEX – ACCELERATE**, **FULL THROTTLE** and **FOLLOW THE LINE** (with an arrow). They come
+from the same braking calculation as the dynamic line, so they react to your actual speed. An
+optional beep sounds on braking cues.
+
+### The guide learns from your driving
+
+On by default; switch it off in Settings (Learn from my driving), or on the first-run screen.
+
+- While you drive clean laps, your position and speed are sampled every 2 m. The 5 fastest
+  laps per track and kart are kept.
+- The track is split into 24 m sections. Where one of your laps beat the reference pace in a
+  section, your line and speeds replace the computed ones there. The optimal line, brake
+  markers, dynamic line and coach all update, and a message tells you when they do.
+- The data stays on your device. Settings → Delete my lap data removes it.
+- A shared community line (everyone's laps) needs a server. `COMMUNITY_ENDPOINT` in
+  `src/game/learn.js` is the hook for it and is empty, so nothing is uploaded.
+
+## Disclaimer, terms and privacy
+
+On first launch the game shows a disclaimer, terms of use and a privacy notice. Players
+agree to continue, and can tick "Don't show this again". It is always available from the
+main menu (Legal & Privacy). The text is in `src/ui/legal.js`. Raising `LEGAL_VERSION` asks
+everyone to agree again.
+
 ## Controls
 
 | Action | Controller | Keyboard |
@@ -119,7 +147,7 @@ Pair the 8BitDo Ultimate 2 in XInput mode (its default on PC/Mac). Chrome suppor
   - two-level tubular bumper cage and wedge front fairing with corner fins
   - central spine carrying the number plate
   - sculpted side pods with rear-wheel arches, aluminium floor plate
-  - bucket seat with harness, tall roll bar with headrest pad
+  - low-back bucket seat with harness, roll bar with headrest pad (low enough to see behind)
   - exposed red 4-stroke engine
 - Liveries per class: Stage 2 white / navy / red, Ultra Stage white / black / lime,
   Super Twin blue / yellow (two seats, wide roll bar).
@@ -157,7 +185,8 @@ and storage validation. The `tools/` folder holds calibration and audio scripts:
 
 ### Security
 
-- The game makes no network requests at runtime.
+- The game makes no network requests at runtime, except to connect players when you choose
+  Online Multiplayer.
 - The production build ships a strict Content-Security-Policy.
 - All UI text goes in through `textContent`.
 - Everything read from `localStorage` is schema-validated before use.

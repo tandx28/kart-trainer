@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS = {
   master: 0.8, engine: 0.8, sfx: 0.8, music: 0.4, menuMusic: true,
   rumble: 0.8, sensitivity: 1.0, deadzone: 0.08, units: 'kmh', showFps: false,
   drs: true, damage: false, night: false, camera: 'chase', dynRes: true, raceMusic: false, lineMode: 'dynamic', tutorialSeen: false, playerName: '',
+  consentVersion: 0, consentRemember: false, learnFromMe: true, coach: false, coachSound: true,
 };
 
 const SCHEMA = {
@@ -20,6 +21,7 @@ const SCHEMA = {
   units: ['enum', ['kmh', 'mph']], showFps: ['bool'], drs: ['bool'], damage: ['bool'], night: ['bool'],
   camera: ['enum', ['chase', 'helmet', 'bumper', 'tv']],
   dynRes: ['bool'], raceMusic: ['bool'], lineMode: ['enum', ['off', 'full', 'dynamic']], tutorialSeen: ['bool'], playerName: ['name'],
+  consentVersion: ['int', 0, 999], consentRemember: ['bool'], learnFromMe: ['bool'], coach: ['bool'], coachSound: ['bool'],
 };
 
 function valid(rule, v) {
@@ -27,6 +29,7 @@ function valid(rule, v) {
     case 'enum': return rule[1].includes(v);
     case 'num': return typeof v === 'number' && Number.isFinite(v) && v >= rule[1] && v <= rule[2];
     case 'bool': return typeof v === 'boolean';
+    case 'int': return Number.isInteger(v) && v >= rule[1] && v <= rule[2];
     case 'name': return typeof v === 'string' && v.length <= 16 && /^[\p{L}\p{N} _.-]*$/u.test(v);
     default: return false;
   }

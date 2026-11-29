@@ -229,9 +229,10 @@ export class GameRenderer {
 
   // Learning overlays: racing line coloured by speed zone, brake boards, turn-in cones,
   // corner number boards.
-  buildOverlays(world, spec) {
+  // guide: optional { line, profile } (e.g. the line learned from players' laps).
+  buildOverlays(world, spec, guide = null) {
     if (this.overlay) { this.scene.remove(this.overlay); disposeTree(this.overlay); }
-    const tr = world.track, line = world.line, prof = world.idealProfile(spec);
+    const tr = world.track, line = guide?.line || world.line, prof = guide?.profile || world.idealProfile(spec);
     const g = new THREE.Group();
     const n = tr.n;
     const pos = new Float32Array(n * 2 * 3), col = new Float32Array(n * 2 * 3), idx = [];
@@ -683,6 +684,11 @@ export class GameRenderer {
         const vib = (k.surface === 'kerb' ? 0.006 : k.surface === 'grass' ? 0.004 : 0.0012) * Math.min(1, Math.abs(k.u) / 8);
         const t = performance.now();
         eye.y += Math.sin(t * 0.09) * vib + Math.sin(t * 0.031) * vib * 0.5;
+        // Looking back: the head turns and rises over the shoulder so the view clears the
+        // seat, roll bar and headrest.
+        cs.backBlend = (cs.backBlend ?? 0) + ((lookBack ? 1 : 0) - (cs.backBlend ?? 0)) * Math.min(1, dt * 12);
+        eye.y += 0.34 * cs.backBlend;
+        eye.x += -Math.sin(yaw) * 0.28 * cs.backBlend; eye.z += Math.cos(yaw) * 0.28 * cs.backBlend;
         cam.position.copy(eye);
         const look = (cs.headYaw ??= 0);
         const targetYaw = (lookBack ? Math.PI : 0) + k.steer * 0.22 + Math.max(-0.12, Math.min(0.12, -k.r * 0.05));

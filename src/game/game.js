@@ -10,6 +10,9 @@ import { AudioEngine } from '../audio/audio.js';
 import { Menu, el, button, cycler, slider } from '../ui/menu.js';
 import { Hud, fmtTime, fmtDelta } from '../ui/hud.js';
 import * as Store from './storage.js';
+import { LapSampler, loadLaps, saveLap, clearLearned, learnedCount, buildLearnedGuide, BIN } from './learn.js';
+import { Coach } from './coach.js';
+import { LEGAL_SECTIONS, LEGAL_VERSION, LEGAL_UPDATED } from '../ui/legal.js';
 const now = () => performance.now();
 import { Net, cleanName, validCode } from '../net/net.js';
 import { sampleFrames, timeAtS } from './ghost.js';
@@ -85,6 +88,7 @@ export class Game {
       this.state = 'menu';
       this.menu.push(this.screens.main);
       if (!this.settings.tutorialSeen) this.menu.push(this.screens.welcome);
+      if (this._needConsent()) this._openLegal(true);
     };
     sp.addEventListener('click', go);
     window.addEventListener('keydown', go, { once: false });
@@ -105,6 +109,7 @@ export class Game {
     list.append(button('Settings', () => this.menu.push(S.settings), 'nav'));
     list.append(button('Controls', () => this.menu.push(S.controls), 'nav'));
     list.append(button('Records', () => { this._fillRecords(); this.menu.push(S.records); }, 'nav'));
+    list.append(button('Legal & Privacy', () => this._openLegal(false), 'nav'));
     S.main = { el: main, onShow: () => this._updateMainInfo() };
 
     // Start Race: choose the race type.
@@ -126,6 +131,8 @@ export class Game {
     wl.append(button('Skip for now', () => { this._tutorialSeen(); this.menu.pop(); }, 'back'));
     S.welcome = { el: wel, onBack: () => { this._tutorialSeen(); this.menu.pop(); } };
 
+    this._buildLegalScreen();
+
     // Online (host / join) and lobby.
     this._buildOnlineScreens();
 
@@ -140,6 +147,7 @@ export class Game {
       laps: cycler('Laps', [3, 4, 5, 6, 8, 10, 12, 15], () => this.cfg.laps, (v) => { this.cfg.laps = v; }),
       drs: cycler('DRS (push-to-pass)', [true, false], () => this.settings.drs, (v) => { this.settings.drs = v; this.saveSettings(); }, (v) => (v ? 'On' : 'Off')),
       damage: cycler('Damage', [false, true], () => this.settings.damage, (v) => { this.settings.damage = v; this.saveSettings(); }, (v) => (v ? 'On' : 'Off')),
+      coach: cycler('Driving coach', [false, true], () => this.settings.coach, (v) => { this.settings.coach = v; this.saveSettings(); }, (v) => (v ? 'On (brake / lift / accelerate cues)' : 'Off')),
     };
     Object.values(rows).forEach((r) => sl.append(r));
     sl.append(button('Start', () => this.startSession(), 'primary'));
@@ -175,6 +183,9 @@ export class Game {
       cycler('Shadows', [true, false], () => st.shadows, gfxUpd('shadows'), (v) => (v ? 'On' : 'Off')),
       cycler('Motion blur', [true, false], () => st.motionBlur, gfxUpd('motionBlur'), (v) => (v ? 'On' : 'Off')),
       cycler('Optimal line (practice)', ['dynamic', 'full', 'off'], () => st.lineMode, (v) => { st.lineMode = v; this.saveSettings(); }, (v) => ({ dynamic: 'Dynamic (brake assist)', full: 'Full lap', off: 'Off' }[v])),
+      cycler('Driving coach', [false, true], () => st.coach, upd('coach'), (v) => (v ? 'On' : 'Off')),
+      cycler('Coach beep on brake cues', [true, false], () => st.coachSound, upd('coachSound'), (v) => (v ? 'On' : 'Off')),
+      cycler('Learn from my driving', [true, false], () => st.learnFromMe, upd('learnFromMe'), (v) => (v ? 'On (improves the guide, stays on this device)' : 'Off')),
       slider('Master volume', 0, 1, 0.05, () => st.master, upd('master')),
       slider('Engine volume', 0, 1, 0.05, () => st.engine, upd('engine')),
       slider('Effects volume', 0, 1, 0.05, () => st.sfx, upd('sfx')),
@@ -186,9 +197,13 @@ export class Game {
       slider('Stick deadzone', 0, 0.3, 0.01, () => st.deadzone, upd('deadzone')),
       cycler('Speed units', ['kmh', 'mph'], () => st.units, upd('units'), (v) => (v === 'kmh' ? 'km/h' : 'mph')),
       cycler('FPS counter', [false, true], () => st.showFps, upd('showFps'), (v) => (v ? 'On' : 'Off')),
-      button('Save & Back', () => { this.saveSettings(); this.menu.pop(); }, 'save'),
     );
-    S.settings = { el: set, onBack: () => this.menu.pop() };
+    const delLearn = button('Delete my lap data', () => {
+      if (this._confirmLearn) { clearLearned(); this._confirmLearn = false; delLearn.textContent = 'Lap data deleted'; }
+      else { this._confirmLearn = true; delLearn.textContent = `Press again to delete ${learnedCount()} stored lap profile(s)`; }
+    }, 'danger');
+    stl.append(delLearn, button('Save & Back', () => { this.saveSettings(); this.menu.pop(); }, 'save'));
+    S.settings = { el: set, onBack: () => this.menu.pop(), onShow: () => { this._confirmLearn = false; delLearn.textContent = 'Delete my lap data'; } };
 
     // Controls.
     const ctl = this._screen('menu-controls');
@@ -373,6 +388,125 @@ export class Game {
     info.replaceChildren(el('div', 'kicker', 'Mode'), el('h2', '', MODES[m].name), el('p', '', MODES[m].desc));
   }
 
+  // ---------- Disclaimer, terms & privacy ----------
+  _needConsent() {
+    const st = this.settings;
+    if (this._consentThisRun) return false;
+    return !(st.consentRemember && st.consentVersion >= LEGAL_VERSION);
+  }
+
+  _buildLegalScreen() {
+    const sc = this._screen('menu-legal');
+    sc.querySelector('.legal-updated').textContent = `Version ${LEGAL_VERSION} · last updated ${LEGAL_UPDATED}`;
+    const doc = sc.querySelector('.legal-doc');
+    for (const sec of LEGAL_SECTIONS) {
+      doc.append(el('h3', null, sec.title));
+      for (const para of sec.body) doc.append(el('p', null, para));
+    }
+    const list = sc.querySelector('.list');
+    const check = (label, get, set) => {
+      const b = el('button', 'item check');
+      b.type = 'button'; b.dataset.nav = '';
+      const t = el('span', 'vtext', label); b.append(t);
+      const render = () => b.classList.toggle('on', !!get());
+      b._action = () => { set(!get()); render(); };
+      b._render = render; render();
+      return b;
+    };
+    this._legalRemember = true;
+    const remember = check("Don't show this again", () => this._legalRemember, (v) => { this._legalRemember = v; });
+    const learn = check('Let the game learn from my driving (stays on this device)', () => this.settings.learnFromMe, (v) => { this.settings.learnFromMe = v; this.saveSettings(); });
+    const agree = button('I agree – continue', () => {
+      const st = this.settings;
+      this._consentThisRun = true;
+      st.consentVersion = LEGAL_VERSION; st.consentRemember = this._legalRemember;
+      this.saveSettings();
+      this.menu.pop();
+    }, 'primary');
+    const decline = button('Decline', () => { decline.textContent = 'You need to agree to play. You can close this tab to leave.'; }, 'danger');
+    const back = button('Back', () => this.menu.pop(), 'back');
+    list.append(remember, learn, agree, decline, back);
+    this._legalEls = { remember, learn, agree, decline, back, doc };
+    this.screens.legal = {
+      el: sc,
+      onBack: () => { if (!this._legalConsentMode) this.menu.pop(); },
+      onShow: () => {
+        const cm = this._legalConsentMode, E = this._legalEls;
+        for (const k of ['remember', 'agree', 'decline']) E[k].style.display = cm ? '' : 'none';
+        E.back.style.display = cm ? 'none' : '';
+        E.decline.textContent = 'Decline';
+        E.remember._render(); E.learn._render();
+      },
+    };
+  }
+
+  _openLegal(consent) {
+    this._legalConsentMode = consent;
+    this._legalEls.doc.scrollTop = 0;
+    this.menu.push(this.screens.legal);
+  }
+
+  // Right stick / page keys scroll the legal text.
+  _scrollLegal(dt) {
+    if (this.menu.current !== this.screens.legal) return;
+    const pad = this.input.pad?.();
+    const y = pad ? pad.axes[3] || 0 : 0;
+    if (Math.abs(y) > 0.2) this._legalEls.doc.scrollTop += y * 900 * dt;
+  }
+
+  // ---------- Learned guide & coach ----------
+  _buildGuide(w, spec) {
+    const base = { line: w.line, profile: w.idealProfile(spec), learned: null };
+    try {
+      const nb = Math.ceil(w.track.length / BIN);
+      const laps = loadLaps(w.track.def.id, spec.id, nb);
+      const g = buildLearnedGuide(w.track, base.line, base.profile, laps, w.track.def.targets?.[spec.id]);
+      if (g) return { line: g.line, profile: g.profile, learned: g };
+    } catch { /* fall back to the computed line */ }
+    return base;
+  }
+
+  _sampleLearn() {
+    const s = this.session, p = this.player, st = p?.state;
+    if (!s || !s.sampler || !st.started) return;
+    if (s.sampLap !== st.lap) { s.sampDone = s.sampLap != null ? s.sampler : null; s.sampler = new LapSampler(this.world.track.length); s.sampLap = st.lap; }
+    s.sampler.sample(st.proj.s, st.proj.d, Math.max(0, p.u), this.world.time - st.lapStart);
+  }
+
+  _learnFromLap(e) {
+    const s = this.session, done = s.sampDone; s.sampDone = null;
+    if (!done || !e.valid || !this.settings.learnFromMe) return;
+    const lap = done.finish(e.lapTime);
+    if (!lap) return;
+    const w = this.world, nb = done.nb;
+    if (!saveLap(w.track.def.id, s.spec.id, lap, nb)) return;
+    const before = this.guide?.learned?.windows || 0;
+    const g = this._buildGuide(w, s.spec);
+    const after = g.learned?.windows || 0;
+    if (after !== before) {
+      this.guide = g;
+      this.gfx.buildOverlays(w, s.spec, g.learned ? g : null);
+      this._applyLine();
+      if (after > before) this._learnMsg = { text: `Guide updated: your line is faster in ${after} of ${g.learned.total} sections`, t: 3.2 };
+    }
+  }
+
+  _updateCoach(dt) {
+    // The lap message shows first; the guide update follows it.
+    if (this._learnMsg && this.state === 'playing' && (this._learnMsg.t -= dt) <= 0) { this.hud.message(this._learnMsg.text, 'good', 3); this._learnMsg = null; }
+    const s = this.session, box = this._coachEl ||= this.ui.querySelector('#hud-coach');
+    const on = this.state === 'playing' && s && s.coach && this.player && this.world.phase === 'running' && !this.player.state.finished;
+    if (!on) { if (this._coachShown) { box.className = 'coach'; this._coachShown = false; } return; }
+    const g = this.guide;
+    const cue = this.coach.update(dt, this.world.track, g.line, g.profile, this.player);
+    if (cue) {
+      if (this.hud.cache.get('coach') !== cue.text) { box.textContent = cue.text; this.hud.cache.set('coach', cue.text); }
+      box.className = 'coach show ' + cue.kind;
+      this._coachShown = true;
+      if (this.coach.changed && cue.kind === 'brake' && this.settings.coachSound) this.audio.beep(true);
+    } else if (this._coachShown) { box.className = 'coach'; this._coachShown = false; }
+  }
+
   _tutorialSeen() {
     if (!this.settings.tutorialSeen) { this.settings.tutorialSeen = true; this.saveSettings(); }
   }
@@ -453,6 +587,7 @@ export class Game {
     this.setupRows.drs.style.display = race ? '' : 'none';
     this.setupRows.kart.style.display = m === 'tour' ? 'none' : '';
     this.setupRows.damage.style.display = m === 'tour' ? 'none' : '';
+    this.setupRows.coach.style.display = m === 'tour' ? 'none' : '';
     const spec = KART_SPECS[this.cfg.kart], t = TRACK_BY_ID[this.cfg.track];
     const rec = Store.loadRecord(t.id, spec.id);
     const info = s.querySelector('.info');
@@ -531,7 +666,9 @@ export class Game {
     this.gfx.removeKarts();
     this.gfx.setTrack(w);
     this.gfx.setNight(this.settings.night);
-    this.gfx.buildOverlays(w, spec);
+    this.guide = this._buildGuide(w, spec);
+    this.gfx.buildOverlays(w, spec, this.guide.learned ? this.guide : null);
+    this.coach = new Coach();
     this.lineMode = c.mode === 'race' ? 'off' : c.mode === 'tour' ? 'full' : c.mode === 'tutorial' ? 'dynamic' : this.settings.lineMode;
     if (c.mode !== 'tutorial') { this.tut = null; this.ui.querySelector('#tut').classList.remove('show'); }
     this._applyLine();
@@ -541,6 +678,8 @@ export class Game {
       record: Store.loadRecord(def.id, spec.id), frames: [], recAcc: 0, sessionBest: null, bestFrames: null,
       lightsT: race ? 0 : null, goT: race ? 5 + 0.5 + Math.random() : null, lastLight: 0,
       timeLimit: c.mode === 'session' ? 600 : null, tourCorner: null, lookBack: false,
+      coach: c.mode !== 'tour' && (this.settings.coach || c.mode === 'tutorial'),
+      sampler: c.mode !== 'tour' && this.settings.learnFromMe ? new LapSampler(w.track.length) : null, sampLap: null, sampDone: null,
     };
     const player = w.addKart(spec, { isPlayer: true, name: 'You', color: spec.color, ai: c.mode === 'tour' ? AI_TIERS.tour : null });
     this.player = player;
@@ -738,8 +877,10 @@ export class Game {
     if (this.state === 'playing' || this.state === 'results') this._updateHud(dt);
     if (replaying) this._updateReplayHud();
     if (this.state === 'playing' && this.lineMode === 'dynamic' && this.player) {
-      this.gfx.updateDynamicLine(this.world, this.player, this.world.idealProfile(this.session.spec));
+      this.gfx.updateDynamicLine({ track: this.world.track, line: this.guide.line }, this.player, this.guide.profile);
     }
+    this._updateCoach(dt);
+    if (this.state === 'menu') this._scrollLegal(dt);
   }
 
   _applyLine() {
@@ -874,7 +1015,7 @@ export class Game {
     while (this.acc >= PHYS_DT && steps < 60) {
       w.step();
       this.acc -= PHYS_DT; steps++;
-      if (s) this._recordGhost(PHYS_DT);
+      if (s) { this._recordGhost(PHYS_DT); this._sampleLearn(); }
     }
     if (steps >= 60) this.acc = 0;
     if (s) this._processEvents();
@@ -900,6 +1041,7 @@ export class Game {
     for (const e of w.events) {
       if (e.kind === 'lap' && e.kart === p.id) {
         const st = p.state;
+        if (s.mode !== 'tour') this._learnFromLap(e);
         const frames = s.lapFrames || []; s.lapFrames = null;
         if (s.mode === 'tour') { if (!s.ended) { s.ended = true; s.endT = w.time; } continue; }
         if (!e.valid) { this.hud.message(`Lap ${fmtTime(e.lapTime)} · invalid (track limits / reset)`, 'warn'); continue; }
