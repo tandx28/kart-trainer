@@ -108,3 +108,24 @@ describe('reverse', () => {
     expect(Math.abs(k.h)).toBeGreaterThan(0.2); // steering still turns the kart in reverse
   });
 });
+
+describe('racecraft', () => {
+  it('Pro AI race has overtakes and attacks without carnage', () => {
+    const w = new World(medini, { laps: 3, drs: true });
+    for (let i = 0; i < 8; i++) { const k = w.addKart(KART_SPECS.stage2, { ai: AI_TIERS.pro, seed: 100 + i * 17 }); w.placeOnGrid(k, i); }
+    let modes = 0, walls = 0, drs = 0, overtakes = 0;
+    let prev = w.standings().map((k) => k.id);
+    for (let t = 0; t < 400 && w.phase !== 'finished'; t += PHYS_DT) {
+      w.step();
+      for (const ai of w.ais) { if (ai.mode === 'divebomb' || ai.mode === 'pullout') modes++; if (ai.kart.drsActive) drs++; }
+      for (const e of w.events) if (e.kind === 'barrier' && e.speed > 1.5) walls++;
+      w.events.length = 0;
+      if (Math.round(t * 240) % 240 === 0) { const o = w.standings().map((k) => k.id); o.forEach((id, p) => { if (prev.indexOf(id) > p) overtakes++; }); prev = o; }
+    }
+    expect(w.phase).toBe('finished');
+    expect(overtakes).toBeGreaterThan(3);
+    expect(modes).toBeGreaterThan(0);
+    expect(drs).toBeGreaterThan(0);
+    expect(walls).toBeLessThan(30);
+  });
+});

@@ -135,8 +135,33 @@ export class World {
     return best;
   }
 
+  // Kart directly behind (within `range` metres along the track).
+  kartBehind(k, range) {
+    let best = null;
+    const L = this.track.length;
+    for (const o of this.karts) {
+      if (o === k) continue;
+      let gap = k.state.proj.s - o.state.proj.s;
+      if (gap < -L / 2) gap += L; else if (gap > L / 2) gap -= L;
+      if (gap > 0.5 && gap < range && (!best || gap < best.gap)) best = { kart: o, gap };
+    }
+    return best;
+  }
+
+  // Slipstream: a kart running close behind another in its wake gets less aero drag.
+  _drafting() {
+    for (const k of this.karts) {
+      k.draft = 1;
+      if (k.remote || k.u < 8) continue;
+      const a = this.kartAhead(k, 9);
+      if (!a) continue;
+      if (Math.abs(a.kart.state.proj.d - k.state.proj.d) < 1.1) k.draft = 1 - 0.38 * (1 - a.gap / 9);
+    }
+  }
+
   step(dt = PHYS_DT) {
     this.time += dt;
+    if (((this._draftN = (this._draftN || 0) + 1) & 7) === 0) this._drafting();
     for (const ai of this.ais) if (!ai.kart.state.finished || ai.kart.state.coolDown) ai.update(dt);
     const tr = this.track;
     for (const k of this.karts) {

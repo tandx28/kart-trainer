@@ -138,7 +138,7 @@ export class Kart {
     // Rolling + surface drag builds with speed (grass mainly slows a moving kart; it must
     // not pin a kart that is pulling away slowly, e.g. reversing off the grass).
     const roll = -sgnU * (s.crr + (surf?.drag ?? 0) * Math.min(1, absU / 4)) * m * G;
-    const aero = -0.5 * 1.2 * s.cdA * u * absU;
+    const aero = -0.5 * 1.2 * s.cdA * (this.draft ?? 1) * u * absU; // draft < 1 in a slipstream
     const scrub = -sgnU * 0.07 * Math.abs(fyR);
 
     const cosD = Math.cos(delta), sinD = Math.sin(delta);

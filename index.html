@@ -160,8 +160,18 @@
       <div class="br">
         <div id="hud-drs" class="drs hidden">DRS</div>
         <div id="hud-dmg" class="dmg"></div>
-        <div class="speed"><span id="hud-speed">0</span><small id="hud-unit">km/h</small></div>
-        <div class="rpm"><div id="hud-rpm-fill"></div></div>
+        <div class="dash">
+          <div class="pedals">
+            <div class="pedal thr"><div class="pfill" id="hud-thr"></div><span>THR</span></div>
+            <div class="pedal brk"><div class="pfill" id="hud-brk"></div><span>BRK</span></div>
+          </div>
+          <canvas id="hud-g" width="96" height="96" title="g-force: braking up, acceleration down, cornering left/right"></canvas>
+          <div class="speedbox">
+            <div class="speed"><span id="hud-speed">0</span><small id="hud-unit">km/h</small></div>
+            <div class="rpm"><div id="hud-rpm-fill"></div></div>
+            <div id="hud-gtxt" class="gtxt"></div>
+          </div>
+        </div>
       </div>
     </section>
   </div>

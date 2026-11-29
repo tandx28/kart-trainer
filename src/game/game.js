@@ -10,6 +10,7 @@ import { AudioEngine } from '../audio/audio.js';
 import { Menu, el, button, cycler, slider } from '../ui/menu.js';
 import { Hud, fmtTime, fmtDelta } from '../ui/hud.js';
 import * as Store from './storage.js';
+const now = () => performance.now();
 import { Net, cleanName, validCode } from '../net/net.js';
 import { sampleFrames, timeAtS } from './ghost.js';
 import { ReplayRecorder, ReplayPlayer, buildTvCams, selectTvCam } from './replay.js';
@@ -1010,6 +1011,17 @@ export class Game {
     const stand = w.standings();
     if (s.mode === 'race') {
       pos = `P${stand.indexOf(p) + 1}/${stand.length}`;
+      // Call out passes on you and by you (with the AI's move: divebomb, DRS pass...).
+      const myPos = stand.indexOf(p);
+      if (s.lastPos != null && w.phase === 'running' && !p.state.finished && now() - (s.lastPosMsg || 0) > 2500) {
+        if (myPos > s.lastPos) {
+          const by = stand[myPos - 1];
+          const ai = w.ais.find((a) => a.kart === by);
+          const how = ai?.attack?.mode === 'divebomb' ? 'divebombs you' : by.drsActive ? 'passes you with DRS' : (by.draft ?? 1) < 0.95 ? 'slipstreams past' : 'gets past';
+          this.hud.message(`${by.name} ${how}`, 'warn', 1.8); s.lastPosMsg = now();
+        } else if (myPos < s.lastPos) { this.hud.message(`Up to P${myPos + 1}`, 'good', 1.5); s.lastPosMsg = now(); }
+      }
+      s.lastPos = myPos;
       const avgV = w.track.length / s.def.targets[s.spec.id];
       board = stand.slice(0, 8).map((k, i) => ({ p: i + 1, name: k === p ? 'YOU' : k.name, gap: i === 0 ? 'Leader' : gapText(stand[0], k, avgV, w.track.length) }));
     }
@@ -1029,6 +1041,13 @@ export class Game {
     this.hud.update(dt, {
       pos, lap, time: lapT, delta, best: st.bestLap ?? s.record?.time, last: st.lastLap?.time, target: s.def.targets[s.spec.id],
       speed, unit: (units === 'mph' ? 'mph' : 'km/h') + (s.reversing ? ' · R' : ''), rpm: p.rpm, sectors,
+      // g: lateral (right +) and longitudinal (accelerating +, braking -), smoothed.
+      pedals: (() => {
+        const sm = (this._gsm ||= { x: 0, y: 0 });
+        sm.x += (p.u * p.r / 9.81 - sm.x) * Math.min(1, dt * 10);
+        sm.y += (p.ax / 9.81 - sm.y) * Math.min(1, dt * 10);
+        return { thr: p.reverse > 0 ? p.reverse : p.throttle, brk: p.brakeP ?? p.brake, gx: sm.x, gy: Math.max(-2, Math.min(2, sm.y)) };
+      })(),
       drs: w.drsEnabled ? (p.drsActive ? 'on' : s.drsAvail ? 'avail' : 'idle') : null,
       fps: this.settings.showFps ? `${this.fps.value} FPS` : '', timer,
       aids: `LB line: ${{ dynamic: 'dynamic', full: 'full', off: 'off' }[this.lineMode]}${this.ghost ? (this.aids.ghost ? '  ·  RB ghost ✓' : '  ·  RB ghost ✗') : ''}`,

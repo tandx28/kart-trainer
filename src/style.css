@@ -156,3 +156,16 @@ table.controls td:first-child { font-family: var(--font); }
 .tut-text { font-size: 18px; margin: 6px 0 8px; line-height: 1.45; }
 .tut-hint { color: var(--muted); font-size: 12px; }
 .players li.me { color: var(--accent); }
+
+/* Pedal and g-force meters */
+.dash { display: flex; align-items: flex-end; gap: 14px; justify-content: flex-end; }
+.pedals { display: flex; gap: 6px; align-items: flex-end; }
+.pedal { position: relative; width: 16px; height: 92px; background: rgba(0,0,0,0.45); border-radius: 5px; overflow: hidden; border: 1px solid rgba(255,255,255,0.12); }
+.pedal .pfill { position: absolute; left: 0; right: 0; bottom: 0; height: 0; }
+.pedal.thr .pfill { background: linear-gradient(0deg, #1f9c52, #2bd46b); }
+.pedal.brk .pfill { background: linear-gradient(0deg, #b3262a, #ff4d4f); }
+.pedal span { position: absolute; bottom: -16px; left: 50%; transform: translateX(-50%); font-size: 9px; color: var(--muted); letter-spacing: 0.06em; }
+.pedals { padding-bottom: 16px; }
+#hud-g { width: 96px; height: 96px; }
+.speedbox { text-align: right; }
+.gtxt { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 4px; height: 14px; }

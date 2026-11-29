@@ -21,7 +21,7 @@ export class Hud {
     this.e = {
       pos: q('#hud-pos'), lap: q('#hud-lap'), time: q('#hud-time'), delta: q('#hud-delta'),
       best: q('#hud-best'), last: q('#hud-last'), target: q('#hud-target'), speed: q('#hud-speed'), unit: q('#hud-unit'),
-      rpm: q('#hud-rpm-fill'), sectors: [q('#hud-s1'), q('#hud-s2'), q('#hud-s3')], msg: q('#hud-msg'),
+      rpm: q('#hud-rpm-fill'), thr: q('#hud-thr'), brk: q('#hud-brk'), g: q('#hud-g'), gtxt: q('#hud-gtxt'), sectors: [q('#hud-s1'), q('#hud-s2'), q('#hud-s3')], msg: q('#hud-msg'),
       callout: q('#hud-callout'), calloutName: q('#hud-callout-name'), calloutTip: q('#hud-callout-tip'),
       lights: q('#hud-lights'), drs: q('#hud-drs'), fps: q('#hud-fps'), timer: q('#hud-timer'),
       map: q('#hud-map'), aids: q('#hud-aids'), board: q('#hud-board'), dmg: q('#hud-dmg'),
@@ -103,6 +103,29 @@ export class Hud {
     }
   }
 
+  // Friction-circle style g meter: a dot for the current longitudinal (braking up) and
+  // lateral g, a fading trail, and rings at 1 g and 2 g.
+  _drawG(gx, gy) {
+    const c = this.e.g;
+    if (!c) return;
+    const g = (this._gctx ||= c.getContext('2d'));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (c.width !== 96 * dpr) { c.width = 96 * dpr; c.height = 96 * dpr; }
+    const W = c.width, R = W / 2 - 4 * dpr, sc = R / 2; // 2 g at the edge
+    g.clearRect(0, 0, W, W);
+    g.fillStyle = 'rgba(0,0,0,0.45)'; g.beginPath(); g.arc(W / 2, W / 2, R + 3 * dpr, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 1 * dpr;
+    for (const ring of [1, 2]) { g.beginPath(); g.arc(W / 2, W / 2, sc * ring, 0, 7); g.stroke(); }
+    g.beginPath(); g.moveTo(W / 2, 4 * dpr); g.lineTo(W / 2, W - 4 * dpr); g.moveTo(4 * dpr, W / 2); g.lineTo(W - 4 * dpr, W / 2); g.stroke();
+    const tr = (this._gtrail ||= []);
+    tr.push([gx, gy]); if (tr.length > 24) tr.shift();
+    tr.forEach(([x, y], i) => { g.fillStyle = `rgba(43,212,107,${(i / tr.length) * 0.35})`; g.beginPath(); g.arc(W / 2 + x * sc, W / 2 - y * sc, 2 * dpr, 0, 7); g.fill(); });
+    g.fillStyle = gy < -0.15 ? '#ff4d4f' : gy > 0.15 ? '#2bd46b' : '#ffc21a';
+    g.beginPath(); g.arc(W / 2 + gx * sc, W / 2 - gy * sc, 4.5 * dpr, 0, 7); g.fill();
+    const txt = `${Math.hypot(gx, gy).toFixed(2)} g`;
+    if (this.cache.get('gtxt') !== txt) { this.cache.set('gtxt', txt); this.e.gtxt.textContent = txt; }
+  }
+
   update(dt, d) {
     const e = this.e;
     this.set('pos', e.pos, d.pos || '');
@@ -116,6 +139,13 @@ export class Hud {
     this.set('target', e.target, d.target ? fmtTime(d.target) : '—');
     this.set('speed', e.speed, String(Math.round(d.speed)));
     this.set('unit', e.unit, d.unit);
+    // Pedal meters (actual applied throttle / brake pressure) and the g-force circle.
+    if (d.pedals) {
+      const t = Math.round(d.pedals.thr * 100), b = Math.round(d.pedals.brk * 100);
+      if (this.cache.get('thr') !== t) { this.cache.set('thr', t); e.thr.style.height = t + '%'; }
+      if (this.cache.get('brk') !== b) { this.cache.set('brk', b); e.brk.style.height = b + '%'; }
+      this._drawG(d.pedals.gx, d.pedals.gy);
+    }
     const rp = Math.round(Math.min(1, d.rpm / 8500) * 100);
     if (this.cache.get('rpm') !== rp) { this.cache.set('rpm', rp); e.rpm.style.width = rp + '%'; }
     d.sectors.forEach((s, i) => {
