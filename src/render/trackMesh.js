@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as TX from './textures.js';
+import { buildVenue } from './venue.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -274,24 +275,17 @@ export function buildCircuit(track, opts = {}) {
   }
   night.floods = floods;
 
-  // --- Clubhouse, paddock canopy and signage on the outside of the main straight ---
+  // --- Venue: sandy infield, pond, café with viewing deck, canopy, car park, road,
+  // pines, spectators, flags, gantry, hills (see venue.js) ---
   const outsideSide = track.clearL[0] >= track.clearR[0] ? -1 : 1;
-  const club = buildClubhouse(night, opts.trackName ?? 'KART CIRCUIT');
-  const cp = track.pointAt(-28, outsideSide * (hw + track.clearL[0] + 14));
-  club.position.set(cp.x, 0, cp.z);
-  club.rotation.y = -cp.heading + (outsideSide < 0 ? Math.PI : 0);
-  group.add(club);
-  const canopy = buildCanopy();
-  const cp2 = track.pointAt(-62, outsideSide * (hw + track.clearL[0] + 12));
-  canopy.position.set(cp2.x, 0, cp2.z);
-  canopy.rotation.y = -cp2.heading;
-  group.add(canopy);
+  const clr0 = outsideSide < 0 ? track.clearL[0] : track.clearR[0];
+  if (!(opts.scenery?.indoor)) group.add(buildVenue(track, night, { seed: opts.seed, signText: opts.trackName, timeUniform: opts.timeUniform, pond: opts.scenery?.pond !== false }));
 
   // Trackside advertising boards on the outside of the main straight.
   const boards = ['KART TRAINER', 'LEARN THE LINE', 'BRAKE LATE', 'APEX', opts.trackName ?? 'CIRCUIT'];
   for (let b = 0; b < 5; b++) {
     const s = -10 - b * 14;
-    const p = track.pointAt(s, outsideSide * (hw + track.clearL[0] + 1.2));
+    const p = track.pointAt(s, outsideSide * (hw + clr0 + 1.2));
     const tex = TX.textPanel(boards[b], { accent: ['#2bd46b', '#e63946', '#3a86ff', '#ffbe0b', '#2bd46b'][b] });
     const m = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.0), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0 }));
     night.emissives.push({ mat: m.material, on: 0.6 });
@@ -315,7 +309,7 @@ function tyreStackGeometry() {
   prof.push([rIn, -h * 0.42], [rIn + 0.02, -h * 0.5], [rOut - 0.035, -h * 0.5], [rOut - 0.008, -h * 0.4], [rOut, -h * 0.2], [rOut, h * 0.2], [rOut - 0.008, h * 0.4], [rOut - 0.035, h * 0.5], [rIn + 0.02, h * 0.5], [rIn, h * 0.42], [rIn, -h * 0.42]);
   const geos = [];
   for (let t = 0; t < 3; t++) {
-    const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 14);
+    const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 10);
     g.rotateY(t * 0.9);
     g.translate((t - 1) * 0.012, h / 2 + t * (h + 0.006), (t % 2 ? -0.01 : 0.008));
     geos.push(g);
@@ -323,48 +317,6 @@ function tyreStackGeometry() {
   const merged = mergeGeometries(geos, false);
   geos.forEach((g) => g.dispose());
   return merged;
-}
-
-function buildClubhouse(night, name) {
-  const g = new THREE.Group();
-  const wall = new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: 0.8 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x1c2024, roughness: 0.5, metalness: 0.4 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0x223344, roughness: 0.05, metalness: 0.1, transmission: 0, reflectivity: 0.9, clearcoat: 1, emissive: 0xffd9a0, emissiveIntensity: 0 });
-  night.emissives.push({ mat: glass, on: 0.9 });
-  const body = new THREE.Mesh(new RoundedBoxGeometry(26, 7, 10, 2, 0.3), wall);
-  body.position.y = 3.5; body.castShadow = body.receiveShadow = true; g.add(body);
-  const win = new THREE.Mesh(new THREE.BoxGeometry(22, 2.4, 0.2), glass);
-  win.position.set(0, 2.2, 5.02); g.add(win);
-  const win2 = win.clone(); win2.position.y = 5.2; g.add(win2);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(28, 0.4, 12), dark);
-  roof.position.y = 7.2; roof.castShadow = true; g.add(roof);
-  const signTex = TX.textPanel(name, { bg: '#0d1114', accent: '#2bd46b' });
-  const signMat = new THREE.MeshStandardMaterial({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.15 });
-  night.emissives.push({ mat: signMat, on: 1.4, off: 0.15 });
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(14, 3.5), signMat);
-  sign.position.set(0, 9.4, 4.0); g.add(sign);
-  const signBack = new THREE.Mesh(new THREE.BoxGeometry(14.4, 3.9, 0.3), dark);
-  signBack.position.set(0, 9.4, 3.8); g.add(signBack);
-  return g;
-}
-
-function buildCanopy() {
-  const g = new THREE.Group();
-  const steel = new THREE.MeshStandardMaterial({ color: 0xb8bec4, metalness: 0.8, roughness: 0.35 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.6, side: THREE.DoubleSide });
-  for (let x = -12; x <= 12; x += 6) for (const z of [-4, 4]) {
-    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 4.5, 8), steel);
-    c.position.set(x, 2.25, z); c.castShadow = true; g.add(c);
-  }
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(26, 0.15, 10), roofMat);
-  roof.position.y = 4.6; roof.castShadow = true; roof.receiveShadow = true; g.add(roof);
-  // Parked karts silhouettes (simple boxes) under the canopy.
-  const kartMat = new THREE.MeshStandardMaterial({ color: 0x333a40, roughness: 0.6 });
-  for (let k = 0; k < 8; k++) {
-    const b = new THREE.Mesh(new RoundedBoxGeometry(1.8, 0.35, 1.2, 2, 0.1), kartMat);
-    b.position.set(-10.5 + k * 3, 0.2, 2); b.castShadow = true; g.add(b);
-  }
-  return g;
 }
 
 function buildScenery(track, night, seed, cfg) {
@@ -421,12 +373,12 @@ function buildScenery(track, night, seed, cfg) {
     const dayTex = TX.windows(false), nightTex = TX.windows(true);
     const towerMat = new THREE.MeshStandardMaterial({ map: dayTex, roughness: 0.35, metalness: 0.5, emissive: 0xffffff, emissiveMap: nightTex, emissiveIntensity: 0 });
     night.emissives.push({ mat: towerMat, on: 1.1 });
-    const N = 46;
+    const N = 22;
     const towers = new THREE.InstancedMesh(boxGeo, towerMat, N);
     const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
     for (let k = 0; k < N; k++) {
-      const ang = r() * Math.PI * 2, dist = 380 + r() * 380;
-      const w = 18 + r() * 26, h = 40 + r() * 150;
+      const ang = r() * Math.PI * 2, dist = 520 + r() * 420;
+      const w = 18 + r() * 26, h = 25 + r() * (r() > 0.8 ? 120 : 50);
       v.set(cx + Math.cos(ang) * dist, 0, cz + Math.sin(ang) * dist);
       q.setFromAxisAngle(UP, r() * 3); sc.set(w, h, w * (0.6 + r() * 0.6));
       m.compose(v, q, sc); towers.setMatrixAt(k, m);

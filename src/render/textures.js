@@ -366,3 +366,48 @@ export function kartTyre() {
     return toTexture(c, true, true);
   });
 }
+
+// Dry sandy infield: beige/ochre dirt with darker damp patches, pebbles and grass tufts.
+export function dirt() {
+  return memo('dirt', () => {
+    const size = 512;
+    const n = makeNoise(size, 61, 6);
+    const r = rng(77);
+    const [c, g] = canvas(size);
+    const img = g.createImageData(size, size);
+    const height = new Float32Array(size * size);
+    for (let i = 0; i < size * size; i++) {
+      const t = n[i], grain = r();
+      const grass = t < 0.36 ? (0.36 - t) * 2.2 : 0;
+      let R = 168 + t * 40 + grain * 18, G = 150 + t * 34 + grain * 14, B = 112 + t * 22 + grain * 10;
+      R = R * (1 - grass) + 92 * grass; G = G * (1 - grass) + 112 * grass; B = B * (1 - grass) + 58 * grass;
+      if (grain > 0.992) { R -= 40; G -= 40; B -= 36; }
+      height[i] = t * 0.6 + grain * 0.4;
+      img.data[i * 4] = R; img.data[i * 4 + 1] = G; img.data[i * 4 + 2] = B; img.data[i * 4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return { map: toTexture(c), normalMap: normalFromHeight(height, size, 2.5) };
+  });
+}
+
+// Corrugated metal cladding (vertical ribs) for the café building.
+export function corrugated() {
+  return memo('corrugated', () => {
+    const size = 256;
+    const [c, g] = canvas(size);
+    const img = g.createImageData(size, size);
+    const height = new Float32Array(size * size);
+    const r = rng(5);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const i = y * size + x;
+      const rib = 0.5 + 0.5 * Math.sin((x / size) * Math.PI * 2 * 16);
+      height[i] = rib;
+      const v = 170 + rib * 40 + (r() - 0.5) * 10;
+      img.data[i * 4] = v; img.data[i * 4 + 1] = v + 3; img.data[i * 4 + 2] = v + 6; img.data[i * 4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    const map = toTexture(c), normalMap = normalFromHeight(height, size, 6);
+    for (const t of [map, normalMap]) t.repeat.set(6, 1.5);
+    return { map, normalMap };
+  });
+}

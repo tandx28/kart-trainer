@@ -66,23 +66,40 @@ export class Hud {
 
   setMap(path) { this.mapPath = path; }
 
+  // Minimap: track drawn to scale with its real width, start/finish line, corner numbers,
+  // and every kart as an arrow pointing where it is heading (you in green, outlined).
   drawMap(karts, focus) {
     const g = this.mapCtx, c = this.e.map, p = this.mapPath;
     if (!p) return;
-    const W = c.width, H = c.height, pad = 10, sc = Math.min(W, H) - pad * 2;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cssW = c.clientWidth || 190, cssH = c.clientHeight || 190;
+    if (c.width !== Math.round(cssW * dpr)) { c.width = Math.round(cssW * dpr); c.height = Math.round(cssH * dpr); }
+    const W = c.width, H = c.height, pad = 16 * dpr, sc = Math.min(W, H) - pad * 2;
+    const X = (u) => pad + u * sc;
     g.clearRect(0, 0, W, H);
-    g.lineJoin = 'round';
-    g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 5;
-    g.beginPath();
-    p.pts.forEach(([x, z], i) => (i ? g.lineTo(pad + x * sc, pad + z * sc) : g.moveTo(pad + x * sc, pad + z * sc)));
-    g.closePath(); g.stroke();
-    g.strokeStyle = 'rgba(20,24,30,0.9)'; g.lineWidth = 2.5; g.stroke();
-    for (const k of karts) {
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    const path = () => { g.beginPath(); p.pts.forEach(([x, z], i) => (i ? g.lineTo(X(x), X(z)) : g.moveTo(X(x), X(z)))); g.closePath(); };
+    const tw = Math.max(4 * dpr, p.width * sc);
+    path(); g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = tw + 3 * dpr; g.stroke();
+    path(); g.strokeStyle = '#2a2f36'; g.lineWidth = tw; g.stroke();
+    // Start / finish.
+    g.strokeStyle = '#fff'; g.lineWidth = 2.5 * dpr; g.beginPath(); g.moveTo(X(p.start[0][0]), X(p.start[0][1])); g.lineTo(X(p.start[1][0]), X(p.start[1][1])); g.stroke();
+    // Corner numbers.
+    g.font = `600 ${9 * dpr}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = 'rgba(255,194,26,0.9)';
+    for (const cn of p.corners || []) g.fillText(String(cn.n), X(cn.p[0]), X(cn.p[1]));
+    // Karts as heading arrows; the focus kart last (on top).
+    const order = [...karts].sort((a, b) => (a === focus) - (b === focus));
+    for (const k of order) {
       if (k.hidden) continue;
-      const x = pad + ((k.x - p.minX) / p.span) * sc, y = pad + ((k.z - p.minZ) / p.span) * sc;
-      g.fillStyle = k === focus ? '#2bd46b' : k.isGhost ? 'rgba(255,255,255,0.5)' : '#' + (k.color >>> 0).toString(16).padStart(6, '0');
-      g.beginPath(); g.arc(x, y, k === focus ? 5 : 3.5, 0, Math.PI * 2); g.fill();
-      if (k === focus) { g.strokeStyle = '#000'; g.lineWidth = 1.5; g.stroke(); }
+      const x = X((k.x - p.minX) / p.span), y = X((k.z - p.minZ) / p.span);
+      const me = k === focus, r = (me ? 6.5 : 4.5) * dpr;
+      g.save(); g.translate(x, y); g.rotate(k.h);
+      g.beginPath(); g.moveTo(r * 1.4, 0); g.lineTo(-r, r * 0.85); g.lineTo(-r * 0.5, 0); g.lineTo(-r, -r * 0.85); g.closePath();
+      g.fillStyle = me ? '#2bd46b' : k.isGhost ? 'rgba(255,255,255,0.55)' : '#' + (k.color >>> 0).toString(16).padStart(6, '0');
+      g.fill();
+      g.lineWidth = (me ? 2 : 1) * dpr; g.strokeStyle = '#000'; g.stroke();
+      g.restore();
     }
   }
 

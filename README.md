@@ -48,8 +48,20 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
 - **TV cameras**: elevated trackside cameras that zoom to follow the kart. Available live
   (it is the fourth camera on Y / C) and in replays.
 - **Time of day** is set from the main menu (Day / Night).
+- **Tutorial**: offered on first launch (skippable), and available from the main menu.
 - **Damage (optional)**: impacts bend the steering (the kart pulls to one side), cost front
   grip and engine power, show on the kart, and make it smoke when damage is heavy.
+
+## Online multiplayer
+
+- From the main menu choose **Online Multiplayer**, enter your name and **Host a race**. Share
+  the 6-character code; friends choose **Join race with code**.
+- The host picks the track, kart class and laps, then starts.
+- Every player drives their own kart; other players appear live (about 100 ms behind), you
+  can bump into them, and the results show on every screen. **Back to lobby** for a rematch.
+- Peer-to-peer over WebRTC. The public PeerJS server is used only to connect players, and
+  players in a race can see each other's IP address. Some strict networks (for example
+  certain corporate or campus Wi-Fi) block peer-to-peer connections.
 
 ## Learning aids
 

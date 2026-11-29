@@ -166,7 +166,7 @@ export class GameRenderer {
     const tr = world.track;
     this.circuit = this._circuits.get(tr.def.id);
     if (!this.circuit) {
-      this.circuit = buildCircuit(tr, { line: world.line, anisotropy: this.maxAniso, trackName: (tr.def.signName || tr.def.name.toUpperCase()), scenery: tr.def.scenery || {}, seed: tr.def.id.length });
+      this.circuit = buildCircuit(tr, { timeUniform: (this.uTime ||= { value: 0 }), line: world.line, anisotropy: this.maxAniso, trackName: (tr.def.signName || tr.def.name.toUpperCase()), scenery: tr.def.scenery || {}, seed: tr.def.id.length });
       this._circuits.set(tr.def.id, this.circuit);
     } else if (this._bAnim?.size || this.circuit.barrier.dirty) {
       // Re-stack tyre walls knocked about in the previous session.
@@ -176,6 +176,7 @@ export class GameRenderer {
       b.dirty = false;
     }
     this._bAnim?.clear();
+    this.circuit.barrier.mesh.castShadow = this.settings.quality === 'high' || this.settings.quality === 'ultra';
     this.scene.add(this.circuit.group);
     this.skids.count = 0; this.skidHead = 0;
     this._buildIndoor(tr);
@@ -395,6 +396,8 @@ export class GameRenderer {
       this.sun.shadow.map?.dispose(); this.sun.shadow.map = null;
     }
     this.scene.traverse((o) => { if (o.material && o.material.needsUpdate !== undefined) o.material.needsUpdate = true; });
+    // Tyre walls are ~2-3k instances: only cast shadows on the higher presets.
+    if (this.circuit?.barrier) this.circuit.barrier.mesh.castShadow = this.settings.quality === 'high' || this.settings.quality === 'ultra';
     this._buildComposer(q);
     this.resize();
   }
@@ -468,6 +471,7 @@ export class GameRenderer {
     }
     this._updateLights(focus);
     if (this.sky.material.uniforms.time) this.sky.material.uniforms.time.value += dt;
+    if (this.uTime) this.uTime.value += dt;
     if (this.blurPass) {
       const v = focus ? Math.abs(focus.u) : 0;
       const target = mode === 'chase' || mode === 'tv' ? 0 : Math.max(0, (v - 12) / 10) * 0.6;
@@ -709,7 +713,15 @@ export class GameRenderer {
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < tr.n; i++) { minX = Math.min(minX, tr.x[i]); maxX = Math.max(maxX, tr.x[i]); minZ = Math.min(minZ, tr.z[i]); maxZ = Math.max(maxZ, tr.z[i]); }
     const span = Math.max(maxX - minX, maxZ - minZ);
-    return { minX, minZ, span, pts: Array.from({ length: Math.ceil(tr.n / 4) }, (_, k) => [(tr.x[k * 4] - minX) / span, (tr.z[k * 4] - minZ) / span]) };
+    const nrm = (x, z) => [(x - minX) / span, (z - minZ) / span];
+    const sf = tr.pointAt(0, -tr.halfWidth), sf2 = tr.pointAt(0, tr.halfWidth);
+    return {
+      minX, minZ, span, width: (tr.halfWidth * 2) / span,
+      pts: Array.from({ length: Math.ceil(tr.n / 4) }, (_, k) => nrm(tr.x[k * 4], tr.z[k * 4])),
+      start: [nrm(sf.x, sf.z), nrm(sf2.x, sf2.z)],
+      // Corner labels pushed to the outside of each corner so they don't cover the track.
+      corners: tr.corners.map((c) => { const side = tr.curv[c.i] > 0 ? -1 : 1; const p = tr.pointAt(c.s, side * (tr.halfWidth + 9)); return { n: c.n, p: nrm(p.x, p.z) }; }),
+    };
   }
 }
 
