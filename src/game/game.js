@@ -942,7 +942,7 @@ export class Game {
       if (n > s.lastLight) { s.lastLight = n; this.audio.beep(false); }
       this.hud.lights(n, false);
       if (s.lightsT >= s.goT) {
-        w.phase = 'running'; s.goAt = w.time;
+        w.phase = 'running'; s.goAt = w.time; w.goTime = w.time;
         for (const k of w.karts) { k.state.lapStart = w.time; }
         this.hud.lights(0, true); this.audio.beep(true);
         setTimeout(() => this.hud.lights(0, false), 1200);

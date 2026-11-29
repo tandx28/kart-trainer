@@ -45,6 +45,8 @@ export class AIDriver {
     this.style = roll < a * 0.6 ? 'aggressive' : roll > 0.55 + a * 0.4 ? 'cautious' : 'balanced';
     this.brakeBias = this.style === 'aggressive' ? 1.5 + this.rand() * 1.5 : this.style === 'cautious' ? -(2 + this.rand() * 2.5) : 0;
     this.attack = null; // { mode: 'divebomb' | 'pullout', side, until }
+    // Natural pace spread between drivers of the same tier (about ±1.5% corner speed).
+    this.pace = tier.id === 'tour' ? 1 : 1 + (this.rand() - 0.5) * 0.03;
     this.defendCorner = -1;
   }
 
@@ -78,13 +80,38 @@ export class AIDriver {
     // --- Racecraft ---
     const ci = AIDriver.cornerInfo(prof, tr);
     const toBrake = ci.dist[i] * tr.ds, inside = ci.side[i]; // metres; +1 = corner turns right
-    const hwI = tr.halfWidth - 1.0;
+    const hwI = tr.halfWidth - 1.3; // furthest the kart centre goes from the middle: rim stays on track
     const lineHere = line.offset[i];
     const aggr = this.tier.aggression ?? 0.5;
     this.targetOffset *= 0.985;
     let capSpeed = Infinity, lateBrake = this.brakeBias, slowInside = 1;
     const ahead = w.kartAhead(k, 25), behind = w.kartBehind(k, 10);
     const now = w.time;
+    // Opening phase after the green light: everyone follows and keeps racing room; no
+    // lunges or defensive moves until the pack has strung out (avoids first-corner pile-ups).
+    const opening = now - (w.goTime ?? 0) < 12;
+    if (opening) { this.attack = null; this.defendCorner = -1; }
+    // Is someone alongside on our left / right? (blocks moves towards that side)
+    let besideL = false, besideR = false;
+    for (const o of w.karts) {
+      if (o === k) continue;
+      let dS = o.state.proj.s - st.proj.s;
+      if (dS < -tr.length / 2) dS += tr.length; else if (dS > tr.length / 2) dS -= tr.length;
+      if (Math.abs(dS) > 3) continue;
+      const lat = o.state.proj.d - st.proj.d;
+      if (Math.abs(lat) < 3) { if (lat < 0) besideL = true; else besideR = true; }
+    }
+    const sideBlocked = (side) => (side > 0 ? besideR : besideL);
+    let yieldCap = Infinity;
+    if (opening) {
+      for (const o of w.karts) {
+        if (o === k) continue;
+        let dS = o.state.proj.s - st.proj.s;
+        if (dS < -tr.length / 2) dS += tr.length; else if (dS > tr.length / 2) dS -= tr.length;
+        // Slightly behind someone alongside: back off and slot in single file.
+        if (dS > 0 && dS < 3.5 && Math.abs(o.state.proj.d - st.proj.d) < 2.6) yieldCap = Math.min(yieldCap, Math.max(0, o.u) - 0.8);
+      }
+    }
     if (this.attack && now > this.attack.until) this.attack = null;
     if (ahead) {
       const gap = ahead.gap, other = ahead.kart;
@@ -95,11 +122,11 @@ export class AIDriver {
       // Divebomb: close behind entering a braking zone -> lunge up the inside, brake late.
       // Only if the inside is free (the car ahead isn't already covering it) and we're quick enough.
       const insideFree = inside * otherLat < hwI - 2.2;
-      if (!this.attack && gap < 9 && gap > 2 && toBrake < 30 && toBrake > 6 && insideFree && closing > -0.5 && this.rand() < aggr * brave * 0.06) {
+      if (!opening && !this.attack && gap < 9 && gap > 2 && toBrake < 30 && toBrake > 6 && insideFree && !sideBlocked(inside) && closing > -0.5 && this.rand() < aggr * brave * 0.06) {
         this.attack = { mode: 'divebomb', side: inside, until: now + 3, other };
       }
       // Straight-line pass: slipstreaming/closing on a straight -> pull out to the side with room.
-      if (!this.attack && gap < 12 && toBrake > 45 && (closing > 0.2 || k.drsActive || gap < 5) && this.rand() < aggr * 0.05 + 0.01) {
+      if (!opening && !this.attack && gap < 12 && toBrake > 45 && (closing > 0.2 || k.drsActive || gap < 5) && this.rand() < aggr * 0.05 + 0.01) {
         const roomR = tr.halfWidth - 0.8 - otherLat, roomL = otherLat + tr.halfWidth - 0.8;
         this.attack = { mode: 'pullout', side: roomR > roomL ? 1 : -1, until: now + 4 };
       }
@@ -113,6 +140,8 @@ export class AIDriver {
         }
       } else if (this.attack?.mode === 'pullout') {
         this.targetOffset = otherLat + this.attack.side * 1.8 - lineHere;
+        // Alongside into the next braking zone: out-brake them to complete the pass.
+        if (toBrake < 25 && gap < 3) { lateBrake += 1 + aggr * 1.8; if (this.attack.side === inside) slowInside = 0.95; }
       } else if (overlapLat && gap < 4) {
         // Default traffic: side-step if nearly touching.
         const roomR = tr.halfWidth - 0.8 - otherLat, roomL = otherLat + tr.halfWidth - 0.8;
@@ -124,10 +153,12 @@ export class AIDriver {
     }
     // Defend: someone close behind before a corner -> cover the inside once (no weaving).
     const threat = behind && behind.gap < 5 && Math.max(0, behind.kart.u) > u - 0.3;
-    if (threat && !this.attack && this.defendCorner < 0 && toBrake < 45 && toBrake > 10) {
+    if (!opening && threat && !this.attack && this.defendCorner < 0 && toBrake < 45 && toBrake > 10 && !sideBlocked(inside)) {
       const willing = this.style === 'cautious' ? 0.35 : this.style === 'aggressive' ? 0.6 : 0.8;
       if (this.rand() < willing * 0.05) this.defendCorner = (i + ci.dist[i]) % n; // braking point we defend into
     }
+    if (this.attack && sideBlocked(this.attack.side) && this.attack.mode === 'divebomb') this.attack = null;
+    if (this.defendCorner >= 0 && sideBlocked(inside)) this.defendCorner = -1;
     if (this.defendCorner >= 0) {
       const dTo = ((this.defendCorner - i + n) % n) * tr.ds;
       if (dTo > 60) this.defendCorner = -1; // corner passed
@@ -135,6 +166,7 @@ export class AIDriver {
     }
     // Side-by-side awareness: leave a kart's width to anyone alongside (racing room),
     // so passes and defences don't end in a squeeze into the tyres.
+    let room = 0; // per-frame nudge (not accumulated across frames)
     for (const o of w.karts) {
       if (o === k) continue;
       let ds = o.state.proj.s - st.proj.s;
@@ -143,7 +175,7 @@ export class AIDriver {
       const lat = st.proj.d - o.state.proj.d;
       if (Math.abs(lat) < 2.1) {
         const away = Math.sign(lat || (st.proj.d > 0 ? -1 : 1)) * (2.1 - Math.abs(lat));
-        this.targetOffset += away * 0.6;
+        room += away * 0.8;
         if (Math.abs(st.proj.d) > hwI - 0.3 && Math.sign(st.proj.d) === Math.sign(away)) {
           // Squeezed against the edge: lift and tuck in behind instead of hitting the wall.
           capSpeed = Math.min(capSpeed, Math.max(0, o.u) - 0.6);
@@ -152,13 +184,16 @@ export class AIDriver {
       }
     }
     this.targetOffset = Math.max(-hwI - lineHere, Math.min(hwI - lineHere, this.targetOffset));
-    this.offset += (this.targetOffset - this.offset) * Math.min(1, 2.5 * dt);
+    const want = Math.max(-hwI - lineHere, Math.min(hwI - lineHere, this.targetOffset + Math.max(-1.6, Math.min(1.6, room))));
+    this.offset += (want - this.offset) * Math.min(1, 2.5 * dt);
 
     // --- Steering: pure pursuit on (line + offset) ---
     const look = 2.6 + 0.28 * u;
     const li = (i + Math.round(look / tr.ds)) % n;
     let off = line.offset[li] + this.offset;
-    const lim = tr.halfWidth - 0.7;
+    // Traffic offsets keep the bumper rim inside the white lines; the racing line itself
+    // (which may put the inside wheels on the kerb) is always allowed.
+    const lim = Math.max(tr.halfWidth - 1.0, Math.abs(line.offset[li]));
     off = Math.max(-lim, Math.min(lim, off));
     const tx = tr.x[li] + tr.nx[li] * off, tz = tr.z[li] + tr.nz[li] * off;
     const dx = tx - k.x, dz = tz - k.z;
@@ -173,7 +208,8 @@ export class AIDriver {
     this.noise += ((this.rand() - 0.5) * this.tier.steerNoise - this.noise) * Math.min(1, 3 * dt);
     const lockScale = 1 / (1 + u / 26);
     const maxD = (k.spec.maxSteerDeg * Math.PI) / 180 * lockScale;
-    const steer = Math.max(-1, Math.min(1, delta / maxD + this.noise));
+    let steer = Math.max(-1, Math.min(1, delta / maxD + this.noise));
+    if (this.spinErr !== undefined && Math.abs(this.spinErr) > 1.0 && u > 2) steer = Math.max(-1, Math.min(1, this.spinErr * 1.2));
 
     // --- Speed ---
     // Per braking zone, roll a brake-point error and an occasional overdrive mistake.
@@ -184,7 +220,10 @@ export class AIDriver {
     }
     this.lastBrakeZone = bz;
     const probe = (i + Math.round((0.6 + u * 0.05 + this.brakeShift + lateBrake) / tr.ds) + n) % n;
-    let vT = prof.v[probe] * this.cornerPush;
+    let vT = prof.v[probe] * this.cornerPush * this.pace;
+    // Off the racing line the kart can't carry the line's speed.
+    if (Math.abs(tr.curv[probe]) > 0.03 || prof.braking[probe]) vT *= 1 - 0.04 * Math.max(0, Math.abs(this.offset) - 0.8);
+    vT = Math.min(vT, yieldCap);
     // Off the racing line (passing/defending) the corner must be taken a little slower.
     if (Math.abs(this.offset) > 1.2 && prof.braking[probe]) vT *= slowInside;
     vT = Math.min(vT, capSpeed);
@@ -194,6 +233,14 @@ export class AIDriver {
     else if (err > -0.3) throttle = Math.max(0, 0.55 + err * 2);
     else brake = Math.min(1, -err * 0.9);
     if (k.slide > 0.6) throttle *= 0.5;
+    // Spin recovery: pointing well away from the track direction -> off the power, gentle
+    // brake, steer back towards the direction of travel.
+    {
+      const th = Math.atan2(tr.tz[i], tr.tx[i]);
+      let err = th - k.h; while (err > Math.PI) err -= 2 * Math.PI; while (err < -Math.PI) err += 2 * Math.PI;
+      if (Math.abs(err) > 1.0 && u > 2) { throttle = 0; brake = 0.35; }
+      this.spinErr = err;
+    }
 
     // Recovery: stuck (e.g. nosed into the tyres after a spin) -> reverse out with opposite
     // lock; if that fails for several seconds the marshals put the kart back on track.

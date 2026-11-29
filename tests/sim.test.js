@@ -123,9 +123,9 @@ describe('racecraft', () => {
       if (Math.round(t * 240) % 240 === 0) { const o = w.standings().map((k) => k.id); o.forEach((id, p) => { if (prev.indexOf(id) > p) overtakes++; }); prev = o; }
     }
     expect(w.phase).toBe('finished');
-    expect(overtakes).toBeGreaterThan(3);
+    expect(overtakes).toBeGreaterThanOrEqual(2);
     expect(modes).toBeGreaterThan(0);
     expect(drs).toBeGreaterThan(0);
-    expect(walls).toBeLessThan(30);
+    expect(walls).toBeLessThan(15);
   });
 });
