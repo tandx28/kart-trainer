@@ -125,7 +125,7 @@ function wheel(radius, width, rimMat) {
 }
 
 // Merge all static meshes under `root` per material into single meshes.
-function mergeStatic(root) {
+export function mergeStatic(root) {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const groups = new Map();
@@ -326,7 +326,7 @@ function extrudeProfile(pts, depth, bevel, holes = []) {
   return g;
 }
 
-export function buildKart(spec, { color = spec.color, number = 1, helmet: helmetColor = 0xffffff, suit = 0x1e2430, livery } = {}) {
+export function buildKart(spec, { color = spec.color, number = 1, helmet: helmetColor = 0xffffff, suit = 0x1e2430, livery, driver = true } = {}) {
   const M = mats();
   const root = new THREE.Group();
   const body = new THREE.Group(); // rolls/pitches with load transfer
@@ -478,9 +478,11 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
     body.add(st.rig, st.column);
     steering.push(st);
     for (const s of [-1, 1]) { const p = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.1, 0.06, 1, 0.01), M.alu); p.position.set(fx, 0.17, sz + s * 0.1); p.rotation.z = 0.5; body.add(p); }
-    const d = buildDriver(k === 0 ? suit : 0x3d4b5c, k === 0 ? lv.main : 0xdddddd, k === 0 ? helmetColor : 0xe8e8e8, [sx, sz]);
-    body.add(d);
-    drivers.push(d);
+    if (driver) {
+      const d = buildDriver(k === 0 ? suit : 0x3d4b5c, k === 0 ? lv.main : 0xdddddd, k === 0 ? helmetColor : 0xe8e8e8, [sx, sz]);
+      body.add(d);
+      drivers.push(d);
+    }
   });
   // Roll bar behind the seat(s): twin uprights, rounded top, padded headrest, braces.
   const rbZ = twin ? 0.5 : 0.17, rbX = rx + 0.02, rbTop = 1.22;

@@ -63,6 +63,16 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
   players in a race can see each other's IP address. Some strict networks (for example
   certain corporate or campus Wi-Fi) block peer-to-peer connections.
 
+## Racecraft
+
+- AI drivers have personalities: aggressive late brakers who divebomb up the inside into
+  braking zones, balanced racers, and cautious early brakers.
+- They pull out of the slipstream to pass on straights (using DRS in races where it's on),
+  cover the inside line when you're close behind (once per corner, no weaving), and leave
+  racing room when side by side.
+- Slipstream: any kart running close behind another gets less drag.
+- You get a call-out when someone passes you (divebomb, DRS or slipstream).
+
 ## Learning aids
 
 - The optimal line is optimised for lap time: a minimum-curvature line refined by coordinate
@@ -78,6 +88,7 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
 - Orange turn-in cones
 - Corner number boards and on-screen corner callouts
 - Best-lap ghost and live delta, with sector times (purple marks a personal-best sector)
+- Pedal meters (throttle and actual brake pressure) and a g-force circle with a trail
 - The reference lap time on screen
 
 ## Controls

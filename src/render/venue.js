@@ -7,6 +7,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as TX from './textures.js';
+import { buildKart, mergeStatic } from './kartMesh.js';
+import { KART_SPECS } from '../physics/kartSpecs.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -22,6 +24,45 @@ function convexHull(pts) {
   for (const q of p) { while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop(); lower.push(q); }
   for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop(); upper.push(q); }
   return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+
+// Low-poly people for crowds and staff: shirt/vest (per-instance colour) on one instanced
+// mesh; trousers, shoes, skin and hair (vertex colours) on a second with the same matrices.
+// spots: [{ x, z, yaw, color, scale }]
+function buildPeople(spots) {
+  const part = (geo, x, y, z) => { geo.translate(x, y, z); return geo; };
+  const colorize = (geo, hex) => {
+    const c = new THREE.Color(hex), n = geo.attributes.position.count, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+    geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    return geo;
+  };
+  const top = mergeGeometries([
+    part(new THREE.CapsuleGeometry(0.19, 0.42, 3, 8), 0, 1.22, 0),
+    part(new THREE.CapsuleGeometry(0.06, 0.48, 2, 6), -0.26, 1.18, 0),
+    part(new THREE.CapsuleGeometry(0.06, 0.48, 2, 6), 0.26, 1.18, 0),
+  ]);
+  const rest = mergeGeometries([
+    colorize(part(new THREE.CapsuleGeometry(0.085, 0.68, 2, 6), -0.1, 0.48, 0), 0x2a2f3a),
+    colorize(part(new THREE.CapsuleGeometry(0.085, 0.68, 2, 6), 0.1, 0.48, 0), 0x2a2f3a),
+    colorize(part(new THREE.BoxGeometry(0.13, 0.08, 0.26), -0.1, 0.04, 0.05), 0x111111),
+    colorize(part(new THREE.BoxGeometry(0.13, 0.08, 0.26), 0.1, 0.04, 0.05), 0x111111),
+    colorize(part(new THREE.SphereGeometry(0.12, 10, 8), 0, 1.66, 0), 0xc89a76),
+    colorize(part(new THREE.SphereGeometry(0.125, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0, 1.69, -0.01), 0x1b1512),
+    colorize(part(new THREE.CapsuleGeometry(0.05, 0.05, 2, 6), -0.26, 0.86, 0), 0xc89a76),
+    colorize(part(new THREE.CapsuleGeometry(0.05, 0.05, 2, 6), 0.26, 0.86, 0), 0xc89a76),
+  ]);
+  const a = new THREE.InstancedMesh(top, new THREE.MeshStandardMaterial({ roughness: 0.85 }), spots.length);
+  const b = new THREE.InstancedMesh(rest, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), spots.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color();
+  spots.forEach((p, k) => {
+    q.setFromAxisAngle(UP, p.yaw || 0); v.set(p.x, 0, p.z); sc.setScalar(p.scale || 1);
+    m.compose(v, q, sc); a.setMatrixAt(k, m); b.setMatrixAt(k, m);
+    a.setColorAt(k, col.setHex(p.color));
+  });
+  a.castShadow = b.castShadow = true;
+  const g = new THREE.Group(); g.add(a, b);
+  return g;
 }
 
 export function buildVenue(track, night, opts = {}) {
@@ -90,14 +131,17 @@ export function buildVenue(track, night, opts = {}) {
   const place = (obj, s, off, face = true) => {
     const p = track.pointAt(s, out * (hw + clr0 + off));
     obj.position.set(p.x, 0, p.z);
-    obj.rotation.y = -p.heading + (face ? (out < 0 ? Math.PI : 0) : 0);
+    // Local +z = right of travel; buildings face the track with their +z front.
+    obj.rotation.y = -p.heading + (face ? (out > 0 ? Math.PI : 0) : 0);
     g.add(obj);
     return p;
   };
   const cafe = buildCafe(night, opts.signText || 'KART CIRCUIT', r);
   place(cafe, -30, 16);
-  const canopy = buildCanopy(r);
-  place(canopy, -72, 12);
+  // Kart staging / pit area beside the straight, past the clubhouse.
+  const paddock = buildPaddock(night, r, KART_SPECS, hw);
+  place(paddock, -88, 1.4, false);
+  if (out < 0) paddock.rotation.y += Math.PI;
   const gantry = buildGantry(night, hw);
   const gp = track.pointAt(0, 0);
   gantry.position.set(gp.x, 0, gp.z); gantry.rotation.y = -gp.heading;
@@ -183,71 +227,199 @@ export function buildVenue(track, night, opts = {}) {
   return g;
 }
 
-// Industrial café: corrugated-metal box with a blue roof, a glazed front facing the track,
-// and a rooftop viewing deck with railings, umbrellas and oil-drum tables.
+// ---------------------------------------------------------------------------------------
+// Clubhouse: two-storey industrial building (grey corrugated cladding, blue pitched roof
+// with overhang and ridge cap), a mullioned glass café front facing the track, entrance
+// canopy and doors, roller-shutter kart workshop with lit interior, AC units and downpipes,
+// an external stair to a rooftop viewing deck (timber floor, glass balustrade, umbrellas,
+// oil-drum tables and stools, string lights), and a gravel forecourt with pine planters,
+// benches and queue stanchions.
 function buildCafe(night, sign, r) {
   const g = new THREE.Group();
   const corr = TX.corrugated();
   const wall = new THREE.MeshStandardMaterial({ map: corr.map, normalMap: corr.normalMap, color: 0xc4c8cc, metalness: 0.55, roughness: 0.45 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x2f6fb3, metalness: 0.4, roughness: 0.5 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0x1d2a33, roughness: 0.05, metalness: 0.2, clearcoat: 1, emissive: 0xffd8a0, emissiveIntensity: 0 });
-  night.emissives.push({ mat: glass, on: 0.8 });
-  const W = 28, D = 12, H = 6;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), wall);
-  body.position.y = H / 2; body.castShadow = body.receiveShadow = true; g.add(body);
-  // Pitched blue roof over the back half; flat deck over the front half.
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(W + 0.6, 0.25, D / 2 + 0.6), roofMat);
-  roof.position.set(0, H + 1.0, -D / 4); roof.rotation.x = 0.18; roof.castShadow = true; g.add(roof);
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(W, 0.2, D / 2), new THREE.MeshStandardMaterial({ color: 0x8a7a66, roughness: 0.8 }));
-  deck.position.set(0, H + 0.1, D / 4); deck.receiveShadow = true; g.add(deck);
-  // Glass front facing the track (+z local) on the ground floor.
-  const front = new THREE.Mesh(new THREE.BoxGeometry(W - 4, H - 1.6, 0.15), glass);
-  front.position.set(0, (H - 1.6) / 2 + 0.3, D / 2 + 0.02); g.add(front);
-  // Railing around the deck.
-  const railMat = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, metalness: 0.5, roughness: 0.4 });
-  const rail = new THREE.Mesh(new THREE.BoxGeometry(W, 0.05, 0.05), railMat); rail.position.set(0, H + 1.1, D / 2); g.add(rail);
-  const glassRail = new THREE.Mesh(new THREE.BoxGeometry(W, 0.9, 0.03), new THREE.MeshPhysicalMaterial({ color: 0xaad4e6, transparent: true, opacity: 0.25, roughness: 0.05 }));
-  glassRail.position.set(0, H + 0.65, D / 2); g.add(glassRail);
-  // Umbrellas and oil-drum tables on the deck.
-  const drumMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f0, metalness: 0.3, roughness: 0.5 });
-  const canvasMat = new THREE.MeshStandardMaterial({ color: 0xe9e2d0, roughness: 0.9, side: THREE.DoubleSide });
-  for (let k = 0; k < 5; k++) {
-    const x = -11 + k * 5.5, z = D / 4 + 0.6;
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 14), drumMat); drum.position.set(x, H + 0.65, z); g.add(drum);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.4, 6), railMat); pole.position.set(x, H + 1.4, z); g.add(pole);
-    const top = new THREE.Mesh(new THREE.ConeGeometry(1.6, 0.5, 8, 1, true), canvasMat); top.position.set(x, H + 2.6, z); top.castShadow = true; g.add(top);
+  const trim = new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.6, roughness: 0.4 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x2f6fb3, metalness: 0.45, roughness: 0.45 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xf0f0ec, roughness: 0.6 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x1b2730, roughness: 0.04, metalness: 0.25, clearcoat: 1, emissive: 0xffd9a8, emissiveIntensity: 0 });
+  night.emissives.push({ mat: glass, on: 0.9 });
+  const add = (geo, mat, x, y, z, ry = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
+  const W = 30, D = 14, H = 7.2;
+  // Main hall and a lower workshop wing.
+  add(new THREE.BoxGeometry(W, H, D), wall, 0, H / 2, 0);
+  add(new THREE.BoxGeometry(12, 4.6, 10), wall, -W / 2 - 6, 2.3, -1);
+  // Pitched blue roof (two slopes) with overhang and ridge cap over the back half of the hall.
+  for (const s of [-1, 1]) {
+    const slope = add(new THREE.BoxGeometry(W + 1.2, 0.18, 4.4), roofMat, 0, H + 0.95, -D / 4 + s * 2.0);
+    slope.rotation.x = s * 0.28;
   }
-  // Sign on the parapet.
+  add(new THREE.BoxGeometry(W + 1.4, 0.25, 0.35), trim, 0, H + 1.55, -D / 4);
+  add(new THREE.BoxGeometry(13, 0.18, 11), roofMat, -W / 2 - 6, 4.75, -1);
+  // Glazed café front (ground floor) with mullions; upper-floor ribbon window.
+  add(new THREE.BoxGeometry(W - 6, 3.4, 0.12), glass, 2, 1.9, D / 2 + 0.03);
+  for (let k = 0; k <= 8; k++) add(new THREE.BoxGeometry(0.1, 3.5, 0.18), trim, -10 + k * 3, 1.9, D / 2 + 0.06);
+  add(new THREE.BoxGeometry(W - 6, 0.12, 0.2), trim, 2, 3.65, D / 2 + 0.06);
+  add(new THREE.BoxGeometry(W - 4, 1.1, 0.12), glass, 0, 5.4, D / 2 + 0.03);
+  // Entrance canopy and doors.
+  add(new THREE.BoxGeometry(6, 0.22, 2.6), white, -11, 3.9, D / 2 + 1.3);
+  for (const x of [-13.6, -8.4]) add(new THREE.CylinderGeometry(0.08, 0.08, 3.9, 10), trim, x, 1.95, D / 2 + 2.4);
+  add(new THREE.BoxGeometry(2.2, 2.6, 0.1), glass, -11, 1.3, D / 2 + 0.05);
+  // Façade sign (generic text, no third-party branding).
   const tex = TX.textPanel(sign, { bg: '#11151a', accent: '#2f6fb3' });
   const signMat = new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.1 });
-  night.emissives.push({ mat: signMat, on: 1.3, off: 0.1 });
-  const s = new THREE.Mesh(new THREE.PlaneGeometry(10, 2.2), signMat); s.position.set(0, H - 1.0, D / 2 + 0.1); g.add(s);
+  night.emissives.push({ mat: signMat, on: 1.4, off: 0.1 });
+  add(new THREE.PlaneGeometry(11, 2.2), signMat, 6, 4.6, D / 2 + 0.12);
+  // Workshop roller shutter (half open) with a lit interior and a tool wall.
+  const shutter = new THREE.MeshStandardMaterial({ map: corr.map, color: 0x9aa0a6, metalness: 0.6, roughness: 0.5 });
+  add(new THREE.BoxGeometry(5, 1.6, 0.1), shutter, -W / 2 - 6, 3.4, 4.05);
+  const interior = new THREE.MeshStandardMaterial({ color: 0x2a2d31, emissive: 0xfff0d8, emissiveIntensity: 0.15 });
+  night.emissives.push({ mat: interior, on: 0.7, off: 0.15 });
+  add(new THREE.BoxGeometry(4.8, 2.6, 0.05), interior, -W / 2 - 6, 1.3, 3.98);
+  // AC units and downpipes on the side wall.
+  const acMat = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.5 });
+  for (let k = 0; k < 3; k++) add(new THREE.BoxGeometry(0.9, 0.7, 0.35), acMat, W / 2 + 0.2, 1.2 + k * 0.0, -4 + k * 3, Math.PI / 2);
+  for (const x of [-W / 2 + 0.3, W / 2 - 0.3]) add(new THREE.CylinderGeometry(0.07, 0.07, H, 8), trim, x, H / 2, D / 2 + 0.1);
+  // Rooftop viewing deck over the front half: timber floor, glass balustrade, furniture.
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x8a6e52, roughness: 0.8 });
+  add(new THREE.BoxGeometry(W, 0.2, D / 2), deckMat, 0, H + 0.1, D / 4);
+  const balMat = new THREE.MeshPhysicalMaterial({ color: 0xaad4e6, transparent: true, opacity: 0.22, roughness: 0.05 });
+  add(new THREE.BoxGeometry(W, 1.0, 0.04), balMat, 0, H + 0.7, D / 2 - 0.05);
+  add(new THREE.BoxGeometry(W, 0.06, 0.08), trim, 0, H + 1.22, D / 2 - 0.05);
+  for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.04, 1.0, D / 2), balMat, s * (W / 2 - 0.05), H + 0.7, D / 4);
+  const drumMat = new THREE.MeshStandardMaterial({ color: 0xf4f4f2, metalness: 0.35, roughness: 0.45 });
+  const canvasMat = new THREE.MeshStandardMaterial({ color: 0xece5d4, roughness: 0.9, side: THREE.DoubleSide });
+  const stoolMat = new THREE.MeshStandardMaterial({ color: 0x8b5a3c, roughness: 0.6 });
+  for (let k = 0; k < 6; k++) {
+    const x = -12.5 + k * 5, z = D / 4 + 0.8;
+    add(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 14), drumMat, x, H + 0.65, z);
+    add(new THREE.CylinderGeometry(0.42, 0.42, 0.04, 16), stoolMat, x, H + 1.12, z);
+    for (const sx of [-0.7, 0.7]) add(new THREE.CylinderGeometry(0.18, 0.15, 0.7, 10), stoolMat, x + sx, H + 0.55, z);
+    add(new THREE.CylinderGeometry(0.03, 0.03, 2.4, 6), trim, x, H + 1.4, z - 0.1);
+    add(new THREE.ConeGeometry(1.7, 0.5, 8, 1, true), canvasMat, x, H + 2.6, z - 0.1);
+  }
+  // String lights across the deck (glow at night).
+  const bulbMat = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xffd28a, emissiveIntensity: 0 });
+  night.emissives.push({ mat: bulbMat, on: 3 });
+  const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.06, 6, 4), bulbMat, 60);
+  const m4 = new THREE.Matrix4();
+  for (let k = 0; k < 60; k++) { const t = k / 59; m4.makeTranslation(-W / 2 + t * W, H + 3.2 - Math.sin(t * Math.PI * 6) ** 2 * 0.35, D / 2 - 0.4); bulbs.setMatrixAt(k, m4); }
+  g.add(bulbs);
+  // External stair from the forecourt to the deck.
+  for (let k = 0; k < 14; k++) add(new THREE.BoxGeometry(1.4, 0.12, 0.42), trim, W / 2 + 0.9, 0.5 * (k + 1), D / 2 - 0.4 - k * 0.42);
+  add(new THREE.BoxGeometry(0.06, 7.2, 0.06), trim, W / 2 + 1.6, 3.6, D / 2 - 3.3);
+  // Gravel forecourt with pine planters, benches and queue stanchions.
+  const gravel = new THREE.MeshStandardMaterial({ color: 0xcfc9bd, roughness: 1 });
+  const fc = add(new THREE.BoxGeometry(W + 4, 0.04, 6), gravel, 0, 0.02, D / 2 + 3);
+  fc.castShadow = false;
+  const planter = new THREE.MeshStandardMaterial({ color: 0x5e5a55, roughness: 0.9 });
+  const needles = new THREE.MeshStandardMaterial({ color: 0x2f5a2c, roughness: 0.9, flatShading: true });
+  for (const x of [-15, 14]) {
+    add(new THREE.BoxGeometry(1.4, 0.6, 1.4), planter, x, 0.3, D / 2 + 3.2);
+    for (let t = 0; t < 5; t++) add(new THREE.ConeGeometry(1.1 - t * 0.18, 0.7, 7), needles, x, 1.6 + t * 0.8, D / 2 + 3.2);
+    add(new THREE.CylinderGeometry(0.1, 0.12, 4.5, 6), trim, x, 2.6, D / 2 + 3.2);
+  }
+  for (const x of [-4, 4]) add(new THREE.BoxGeometry(1.8, 0.45, 0.5), stoolMat, x, 0.25, D / 2 + 4.6);
+  for (let k = 0; k < 6; k++) add(new THREE.CylinderGeometry(0.04, 0.06, 1, 8), trim, -2 + k * 1.2, 0.5, D / 2 + 2.2);
+  add(new THREE.BoxGeometry(6, 0.06, 0.03), new THREE.MeshStandardMaterial({ color: 0x1d2b4f }), 1, 0.92, D / 2 + 2.2);
   void r;
   return g;
 }
 
-// Green-roofed steel canopy sheltering parked rental karts.
-function buildCanopy(r) {
+// ---------------------------------------------------------------------------------------
+// Kart staging / pit area ("kart stopping area"): an asphalt apron beside the main straight
+// behind a pit wall with a gated opening, painted lanes and numbered boxes, parked rental
+// karts in herringbone rows under a green-roofed shelter, a marshal booth with a pit board
+// and flags, a weighing scale, fuel cans, a helmet rack, spare-tyre piles, staff in hi-vis
+// vests, and drivers queuing behind railings.
+function buildPaddock(night, r, specs, hw) {
   const g = new THREE.Group();
-  const steel = new THREE.MeshStandardMaterial({ color: 0xb8bec4, metalness: 0.8, roughness: 0.35 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x2f8a55, roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide });
-  for (let x = -12; x <= 12; x += 6) for (const z of [-4, 4]) {
-    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 4.5, 8), steel);
-    c.position.set(x, 2.25, z); c.castShadow = true; g.add(c);
+  const add = (geo, mat, x, y, z, ry = 0, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = shadow; m.receiveShadow = true; g.add(m); return m; };
+  const L = 46, D = 16; // apron along the straight (x) and away from it (z)
+  const asphalt = TX.asphalt();
+  const apMat = new THREE.MeshStandardMaterial({ map: asphalt.map, normalMap: asphalt.normalMap, roughness: 0.95, color: 0x8c8c8c });
+  const apron = add(new THREE.PlaneGeometry(L, D), apMat, 0, 0.012, D / 2, 0, false);
+  apron.rotation.x = -Math.PI / 2;
+  apron.material.map = asphalt.map.clone(); apron.material.map.repeat.set(L / 1.5, D / 1.5); apron.material.map.needsUpdate = true;
+  apron.material.normalMap = null; apron.material.color.set(0xa8a8a8);
+  // Pit wall (concrete, red/white top) with a gated opening towards the track.
+  const conc = new THREE.MeshStandardMaterial({ color: 0xd9d6cf, roughness: 0.9 });
+  const cap = new THREE.MeshStandardMaterial({ color: 0xc8262a, roughness: 0.6 });
+  for (const [x0, x1] of [[-L / 2, -4], [4, L / 2]]) {
+    add(new THREE.BoxGeometry(x1 - x0, 1.0, 0.35), conc, (x0 + x1) / 2, 0.5, 0);
+    add(new THREE.BoxGeometry(x1 - x0, 0.08, 0.4), cap, (x0 + x1) / 2, 1.04, 0);
   }
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(26, 0.15, 10), roofMat);
-  roof.position.y = 4.6; roof.castShadow = true; roof.receiveShadow = true; g.add(roof);
-  // Parked karts: simple bodies in a row, livery-ish colours.
-  const cols = [0xf1f3f6, 0x1d2b4f, 0xd62828, 0xc6ef2a, 0x1f5fbf];
-  const bodyGeo = new THREE.BoxGeometry(1.9, 0.3, 1.4);
-  const seatGeo = new THREE.BoxGeometry(0.4, 0.5, 0.45);
-  const geos = [];
+  const gateMat = new THREE.MeshStandardMaterial({ color: 0xffc400, roughness: 0.5 });
+  for (const x of [-4, 4]) add(new THREE.CylinderGeometry(0.08, 0.08, 1.4, 8), gateMat, x, 0.7, 0);
+  add(new THREE.BoxGeometry(8, 0.06, 0.06), gateMat, 0, 1.2, 0);
+  // Lane markings: entry/exit arrows lane and numbered boxes.
+  const paint = new THREE.MeshBasicMaterial({ color: 0xf2f2ea });
+  const yellow = new THREE.MeshBasicMaterial({ color: 0xffc400 });
+  const flat = (w, d, mat, x, z, ry = 0) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat); m.rotation.x = -Math.PI / 2; m.rotation.z = ry; m.position.set(x, 0.02, z); g.add(m); };
+  flat(L - 2, 0.15, yellow, 0, 3.2);
+  flat(L - 2, 0.15, yellow, 0, 6.2);
+  const nboxes = 10;
+  for (let k = 0; k < nboxes; k++) {
+    const x = -L / 2 + 3 + k * 4.2;
+    flat(0.12, 4.6, paint, x - 1.6, 9.2, -0.5);
+    flat(0.12, 4.6, paint, x + 1.6, 9.2, -0.5);
+    const num = TX.textPanel(String(k + 1), { bg: '#2b2b2b', fg: '#ffffff', accent: '#2b2b2b', w: 128, h: 128, font: 'bold 90px system-ui, sans-serif' });
+    const nm = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: num, transparent: true }));
+    nm.rotation.x = -Math.PI / 2; nm.position.set(x, 0.021, 11.9); g.add(nm);
+  }
+  // Parked rental karts (driverless) in herringbone boxes; merged per material.
+  const karts = new THREE.Group();
+  const liveries = ['stage2', 'stage2', 'ultra', 'stage2', 'twin', 'stage2', 'ultra', 'stage2'];
   for (let k = 0; k < 8; k++) {
-    const b = bodyGeo.clone(); b.translate(-10.5 + k * 3, 0.25, 2); geos.push(b);
-    const s = seatGeo.clone(); s.translate(-10.8 + k * 3, 0.6, 2); geos.push(s);
+    const spec = specs[liveries[k]];
+    const kart = buildKart(spec, { number: 11 + k, driver: false });
+    kart.traverse((o) => { o.userData.dynamic = false; });
+    kart.position.set(-L / 2 + 3 + k * 4.2, 0, 9.2);
+    kart.rotation.y = -Math.PI / 2 - 0.5;
+    karts.add(kart);
   }
-  const m = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshStandardMaterial({ color: cols[Math.floor(r() * cols.length)], roughness: 0.5 }));
-  m.castShadow = true; g.add(m);
+  mergeStatic(karts);
+  karts.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  g.add(karts);
+  // Green-roofed shelter over the boxes.
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb8bec4, metalness: 0.8, roughness: 0.35 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x2f8a55, roughness: 0.55, metalness: 0.25, side: THREE.DoubleSide });
+  for (let x = -L / 2 + 1; x <= L / 2 - 1; x += 7.5) for (const z of [6.8, 13.2]) add(new THREE.CylinderGeometry(0.12, 0.12, 4.4, 8), steel, x, 2.2, z);
+  const roof = add(new THREE.BoxGeometry(L, 0.15, 7.6), roofMat, 0, 4.5, 10);
+  roof.rotation.x = -0.05;
+  // Marshal booth by the gate with a pit board and flags.
+  const booth = new THREE.MeshStandardMaterial({ color: 0xf0f0ec, roughness: 0.6 });
+  add(new THREE.BoxGeometry(2.4, 2.4, 2.0), booth, 7, 1.2, 1.8);
+  add(new THREE.BoxGeometry(2.8, 0.15, 2.4), cap, 7, 2.5, 1.8);
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x1b2730, roughness: 0.05, emissive: 0xffe0b0, emissiveIntensity: 0 });
+  night.emissives.push({ mat: glass, on: 0.8 });
+  add(new THREE.BoxGeometry(1.8, 1.0, 0.05), glass, 7, 1.6, 0.78);
+  const flagCols = [0x2bd46b, 0xffc400, 0x1d4ed8, 0xd62828, 0xffffff];
+  flagCols.forEach((c, k) => add(new THREE.PlaneGeometry(0.6, 0.4), new THREE.MeshStandardMaterial({ color: c, side: THREE.DoubleSide }), 8.3 + (k % 3) * 0.1, 1.4 + k * 0.18, 2.9 - k * 0.02, Math.PI / 2, false));
+  const board = TX.textPanel('PIT IN · SLOW', { bg: '#111', accent: '#ffc400', w: 512, h: 160, font: 'bold 80px system-ui, sans-serif' });
+  add(new THREE.PlaneGeometry(2.4, 0.75), new THREE.MeshBasicMaterial({ map: board }), -7, 1.9, -0.25, Math.PI);
+  add(new THREE.CylinderGeometry(0.05, 0.05, 1.6, 6), steel, -7, 0.8, -0.2);
+  // Weighing scale, fuel cans, helmet rack, spare tyres.
+  add(new THREE.BoxGeometry(2.2, 0.08, 1.6), new THREE.MeshStandardMaterial({ color: 0x5a6068, metalness: 0.7 }), 15, 0.04, 4.6);
+  const red = new THREE.MeshStandardMaterial({ color: 0xc8262a, roughness: 0.5 });
+  for (let k = 0; k < 4; k++) add(new THREE.BoxGeometry(0.3, 0.45, 0.2), red, 19 + k * 0.4, 0.23, 14.6);
+  const rack = add(new THREE.BoxGeometry(3, 1.8, 0.5), steel, -18, 0.9, 14.7);
+  rack.material = new THREE.MeshStandardMaterial({ color: 0x4a4f55, metalness: 0.6 });
+  const helmetCols = [0xffffff, 0xd62828, 0x1d4ed8, 0xffc400, 0x111111, 0x2bd46b];
+  for (let k = 0; k < 12; k++) add(new THREE.SphereGeometry(0.15, 12, 10), new THREE.MeshPhysicalMaterial({ color: helmetCols[k % 6], clearcoat: 1, roughness: 0.25 }), -19.2 + (k % 6) * 0.48, 1.25 + Math.floor(k / 6) * 0.45, 14.35);
+  const tyreGeo = new THREE.TorusGeometry(0.18, 0.08, 8, 14); tyreGeo.rotateX(Math.PI / 2);
+  const tyreMat = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9 });
+  const tyres = new THREE.InstancedMesh(tyreGeo, tyreMat, 24);
+  const m4 = new THREE.Matrix4();
+  for (let k = 0; k < 24; k++) { m4.makeTranslation(21.5 - Math.floor(k / 6) * 0.5, 0.08 + (k % 6) * 0.16, 13.5); tyres.setMatrixAt(k, m4); }
+  tyres.castShadow = true; g.add(tyres);
+  // People: staff in hi-vis vests around the boxes, drivers queuing behind a railing.
+  const staff = [[-12, 5, 0xffd400], [2, 4.8, 0xff7a00], [10, 6.5, 0xffd400], [16, 4.2, 0xff7a00], [-2, 2, 0xffd400]];
+  const spots = staff.map(([x, z, c]) => ({ x, z, yaw: r() * 6, color: c }));
+  for (let k = 0; k < 11; k++) spots.push({ x: -L / 2 + 2 + k * 1.1, z: 15.3, yaw: Math.PI, color: [0x1d2b4f, 0x333333, 0xd62828, 0xffffff, 0x2f8a55][k % 5], scale: 0.9 + r() * 0.15 });
+  g.add(buildPeople(spots));
+  add(new THREE.BoxGeometry(14, 0.05, 0.05), steel, -L / 2 + 8, 1.0, 14.6);
+  for (let k = 0; k < 8; k++) add(new THREE.CylinderGeometry(0.03, 0.03, 1, 6), steel, -L / 2 + 1 + k * 2, 0.5, 14.6);
+  void hw;
   return g;
 }
 
@@ -327,28 +499,16 @@ function buildPines(track, r, clearOf, hull) {
 
 // Simple spectators (body + head) standing behind the fence along the main straight.
 function buildSpectators(track, r, out, off, clearOf) {
-  const body = new THREE.CapsuleGeometry(0.22, 0.85, 3, 8); body.translate(0, 0.75, 0);
-  const head = new THREE.SphereGeometry(0.14, 10, 8); head.translate(0, 1.52, 0);
-  const geo = mergeGeometries([body, head]);
-  const mat = new THREE.MeshStandardMaterial({ roughness: 0.85 });
-  const N = 48;
-  const ppl = new THREE.InstancedMesh(geo, mat, N);
   const cols = [0xffffff, 0x1d2b4f, 0xd62828, 0x2f8a55, 0xf2a516, 0x333333, 0x7d5ba6, 0x3a86ff];
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), col = new THREE.Color();
-  let k = 0;
-  for (let t = 0; t < N * 2 && k < N; t++) {
-    const s = -4 - r() * 70, extra = r() * 2.5;
+  const spots = [];
+  for (let t = 0; t < 120 && spots.length < 48; t++) {
+    const s = -4 - r() * 60, extra = r() * 2.5;
     const p = track.pointAt(s, out * (off + extra));
     if (!clearOf(p.x, p.z, off - 0.5)) continue;
-    v.set(p.x, 0, p.z);
-    q.setFromAxisAngle(UP, -p.heading + (out < 0 ? Math.PI / 2 : -Math.PI / 2) + (r() - 0.5) * 0.8);
-    m.compose(v, q, one.set(1, 0.9 + r() * 0.2, 1)); ppl.setMatrixAt(k, m);
-    ppl.setColorAt(k, col.setHex(cols[Math.floor(r() * cols.length)]));
-    k++;
+    // Face the track (local +z of a person = forward).
+    spots.push({ x: p.x, z: p.z, yaw: -p.heading + (out < 0 ? 0 : Math.PI) + (r() - 0.5) * 0.8, color: cols[Math.floor(r() * cols.length)], scale: 0.92 + r() * 0.16 });
   }
-  ppl.count = k;
-  ppl.castShadow = true;
-  return ppl;
+  return buildPeople(spots);
 }
 
 // Flags on poles by the start line; the cloth waves in the vertex shader.
