@@ -19,8 +19,8 @@ globalThis.localStorage = {
 
 // Drive laps with an AI kart and sample them like the game samples the player.
 function sampleLaps(tier, laps = 2, def = medini) {
-  const w = new World(def, {});
-  const k = w.addKart(KART_SPECS.stage2, { ai: AI_TIERS[tier] });
+  const spec = KART_SPECS[def.karts[0]], w = new World(def, { spec });
+  const k = w.addKart(spec, { ai: AI_TIERS[tier] });
   w.placeAt(k, w.track.length - 25, 0);
   const out = [];
   let sampler = new LapSampler(w.track.length), lap = k.state.lap;
@@ -56,8 +56,8 @@ describe('learning from driving', () => {
   it('never makes the guide slower, on any track', () => {
     for (const def of TRACKS) {
       const { w, laps } = sampleLaps('alien', 1, def);
-      const base = w.idealProfile(KART_SPECS.stage2);
-      const g = buildLearnedGuide(w.track, w.line, KART_SPECS.stage2, laps);
+      const spec = KART_SPECS[def.karts[0]], base = w.idealProfile(spec);
+      const g = buildLearnedGuide(w.track, w.line, spec, laps);
       if (!g) continue;
       expect(g.profile.lapTime).toBeLessThan(base.lapTime);
       const edge = Math.max(w.track.halfWidth - 0.75, ...w.line.offset.map(Math.abs)); // no wider than the computed line
@@ -78,7 +78,7 @@ describe('learning from driving', () => {
 describe('driving coach', () => {
   // A driver who steers like the AI but drives flat out and brakes only when told to.
   function obedient(def, id) {
-    const spec = KART_SPECS[id], w = new World(def, {}), k = w.addKart(spec, { ai: AI_TIERS.pro });
+    const spec = KART_SPECS[id], w = new World(def, { spec }), k = w.addKart(spec, { ai: AI_TIERS.pro });
     w.placeAt(k, w.track.length - 25, 0);
     const prof = w.idealProfile(spec), c = new Coach(), set = k.setInputs.bind(k);
     let told = -1, brake = 0, off = 0, frames = 0, t = 0;
@@ -98,11 +98,11 @@ describe('driving coach', () => {
 
   it('gets a driver round who brakes only on its cues', () => {
     for (const def of TRACKS) {
-      const r = obedient(def, 'stage2');
+      const id = def.karts[0], r = obedient(def, id);
       console.log(def.id, 'obedient', r.off.toFixed(3), r.laps.map((x) => x.toFixed(1)).join());
       expect(r.laps.length).toBeGreaterThan(0);
       expect(r.off).toBeLessThan(0.05);
-      expect(r.laps[0]).toBeLessThan(def.targets.stage2 * 1.12);
+      expect(r.laps[0]).toBeLessThan(def.targets[id] * 1.12);
     }
   });
 
@@ -125,7 +125,7 @@ describe('driving coach', () => {
 
   it('stays calm over a real lap', () => {
     for (const def of TRACKS) {
-      const spec = KART_SPECS.stage2, w = new World(def, {}), k = w.addKart(spec, { ai: AI_TIERS.pro });
+      const spec = KART_SPECS[def.karts[0]], w = new World(def, { spec }), k = w.addKart(spec, { ai: AI_TIERS.pro });
       w.placeAt(k, w.track.length - 25, 0);
       const prof = w.idealProfile(spec), c = new Coach(); let cues = 0, n = 0;
       for (let t = 0; t < 60; t += PHYS_DT) { w.step(); if (n++ % 4 === 0) { c.update(PHYS_DT * 4, w.track, w.line, prof, k); if (c.changed) cues++; } }

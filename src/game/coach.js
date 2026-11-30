@@ -135,7 +135,8 @@ export class Coach {
     }
     if (this.gap > 0) return null;
 
-    const toTurn = ahead(c.turn), lead = Math.max(1, u * 0.25);
+    // A slow kart may be flat out everywhere and have no corners at all.
+    const toTurn = c ? ahead(c.turn) : Infinity, lead = Math.max(1, u * 0.25);
     if (!this.done.turn && toTurn < lead && best < 60) {
       this.done.turn = true;
       this._set({ text: c.dir > 0 ? 'TURN IN ▶' : '◀ TURN IN', kind: 'turn', key: 'turn' + next });

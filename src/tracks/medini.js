@@ -11,7 +11,9 @@ export default {
   widthM: 7,
   direction: 'clockwise',
   indoor: false,
-  // Real lap times (Pro AI target) per kart class, seconds.
+  // Karts on the venue's price list, and Pro AI target laps (s). 59.7 comes from a published
+  // video title (kart class assumed to be Stage 2); the other two are estimates.
+  karts: ['stage2', 'ultra', 'twin'],
   targets: { stage2: 59.7, ultra: 55.0, twin: 63.0 },
   points: [
     [1025, 1012], [940, 1012], [870, 1010], [825, 997], [800, 970], [786, 930],

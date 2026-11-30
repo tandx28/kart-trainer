@@ -13,7 +13,10 @@ export default {
   indoor: false,
   autoLayout: true,
   // Pro-AI reference times (no published real-world lap times for this layout).
-  targets: {"stage2": 77.4, "ultra": 70.2, "twin": 82.4},
+  // Karts on the venue's price lists (session tickets, then professional rental).
+  karts: ['ultra', 'twin', 'sk4t', 'sk4tplus', 'gp125', 'senior125', 'dd125'],
+  liveries: { ultra: { base: 0xe8eee6, main: 0x12402f, stripe: 0xc8d62a, accent: 0xffc400 } },
+  targets: { ultra: 70.2, twin: 82.4, sk4t: 63.5, sk4tplus: 61.7, gp125: 52.8, senior125: 53.3, dd125: 52.5 },
   targetsAreAI: true,
   points: [
     [19.23, -4.77], [14.97, 13.72], [4.77, 64.16], [-6.58, 116.72], [-8.12, 121.43], [-9.58, 124.99],

@@ -31,7 +31,9 @@ export class Kart {
     // Hitbox: the tubular bumper rim (rounded rectangle) as six circles. Matches the
     // model in kartMesh.js (cage front fx+0.62, rear rx-0.42, half width track/2+0.24).
     const fx = spec.wheelbase * spec.cgFront, rx = -spec.wheelbase * (1 - spec.cgFront);
-    const front = fx + 0.64, rear = rx - 0.44, halfW = spec.track / 2 + 0.26;
+    // Open racing karts have no cage: nose cone, rear bumper and wheels set the outline.
+    const open = spec.style === 'sprint';
+    const front = fx + (open ? 0.6 : 0.64), rear = rx - (open ? 0.36 : 0.44), halfW = spec.track / 2 + (open ? 0.15 : 0.26);
     const r = (this.hitR = Math.min(0.42, halfW));
     const xs = [rear + r, (rear + front) / 2, front - r], zs = [-(halfW - r), halfW - r];
     this.hitPts = [[xs[0], zs[0]], [xs[0], zs[1]], [xs[1], zs[0]], [xs[1], zs[1]], [xs[2], zs[0]], [xs[2], zs[1]]];
@@ -186,10 +188,11 @@ export class Kart {
     // Telemetry for audio, rumble, visuals.
     const slipR = Math.abs(ar), slipF = Math.abs(af);
     this.slide = Math.min(1, Math.max(0, (Math.max(slipR, slipF * 0.75) - 0.13) * 5) + this.lockup * 0.6 + this.wheelSpin * 0.5);
-    const gearRatio = 8600 / Math.max(1, s.topSpeed * drsMul);
+    const gearRatio = (s.maxRpm ?? 8600) / Math.max(1, s.topSpeed * drsMul);
     const wheelRpm = Math.abs(this.u) * gearRatio;
-    const clutchRpm = 2400 + this.throttle * 2600;
-    this.rpm += ((Math.max(wheelRpm, this.throttle > 0 ? clutchRpm : 1800)) - this.rpm) * Math.min(1, 14 * dt);
+    const electric = !!s.engine?.electric;
+    const clutchRpm = electric ? 0 : 2400 + this.throttle * 2600;
+    this.rpm += ((Math.max(wheelRpm, this.throttle > 0 ? clutchRpm : electric ? 0 : 1800)) - this.rpm) * Math.min(1, 14 * dt);
     this.wheelRot += (this.u / 0.13) * dt;
   }
 

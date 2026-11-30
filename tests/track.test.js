@@ -56,11 +56,12 @@ describe.each(TRACKS.map((t) => [t.id, t]))('track %s', (_id, def) => {
   });
 
   it('produces plausible ideal lap times and brake points', () => {
-    for (const k of Object.keys(KART_SPECS)) {
+    for (const k of def.karts) { // only the karts offered here
       const p = speedProfile(line, KART_SPECS[k]);
       expect(p.lapTime).toBeGreaterThan(def.targets[k] * 0.85); // ideal is faster than Pro AI
       expect(p.lapTime).toBeLessThan(def.targets[k] * 1.1);
-      expect(brakePoints(tr, p).length).toBeGreaterThan(3);
+      // The 1.5 kW kart is flat out nearly everywhere; every other kart must brake.
+      if (KART_SPECS[k].style !== 'electric') expect(brakePoints(tr, p).length).toBeGreaterThan(3);
     }
   });
 });

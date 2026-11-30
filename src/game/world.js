@@ -21,19 +21,20 @@ const SURF = {
 // restarting a session or returning to the menu instant.
 const TRACK_CACHE = new Map();
 export const isTrackCached = (id) => TRACK_CACHE.has(id);
-function trackData(def) {
+// The racing line is optimised per kart family (spec.line): a 32 HP kart needs a different
+// line from a 10 HP one.
+function trackData(def, spec) {
   let d = TRACK_CACHE.get(def.id);
-  if (!d) {
-    const track = new TrackModel(def);
-    d = { track, line: computeRacingLine(track, { spec: KART_SPECS.stage2 }), profiles: new Map() };
-    TRACK_CACHE.set(def.id, d);
-  }
-  return d;
+  if (!d) TRACK_CACHE.set(def.id, (d = { track: new TrackModel(def), lines: new Map() }));
+  const ref = (spec || KART_SPECS[def.karts[0]]).line;
+  let l = d.lines.get(ref);
+  if (!l) d.lines.set(ref, (l = { track: d.track, line: computeRacingLine(d.track, { spec: KART_SPECS[ref] }), profiles: new Map() }));
+  return l;
 }
 
 export class World {
   constructor(trackDef, opts = {}) {
-    const td = trackData(trackDef);
+    const td = trackData(trackDef, opts.spec);
     this.track = td.track;
     this.line = td.line;
     this.karts = [];

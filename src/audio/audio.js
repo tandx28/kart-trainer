@@ -85,6 +85,7 @@ class WorkletVoice {
     P.get('gain').setTargetAtTime(kart ? level : 0, t, 0.05);
     P.get('cylinders').value = eng.cylinders;
     P.get('character').value = eng.character;
+    P.get('electric').value = eng.electric ? 1 : 0;
   }
 
   stop() { try { this.node.disconnect(); } catch { /* already gone */ } }
@@ -280,16 +281,24 @@ export class AudioEngine {
     const t = this.ctx.currentTime;
     if (on) {
       if (!this.theme) {
-        const el = new Audio(new URL('./audio/main-theme.mp3', document.baseURI).href);
-        el.loop = true; el.preload = 'auto'; el.crossOrigin = 'anonymous';
+        const el = new Audio();
+        el.loop = true; el.preload = 'auto';
         const src = this.ctx.createMediaElementSource(el);
         const g = this.ctx.createGain(); g.gain.value = 0;
         src.connect(g).connect(this.busMusic);
         this.theme = { el, g, failed: false };
+        // The theme ships as a packed data file (see tools/pack-audio.mjs).
+        fetch(new URL('./audio/theme.dat', document.baseURI)).then((r) => { if (!r.ok) throw new Error('theme'); return r.arrayBuffer(); }).then((ab) => {
+          const d = new Uint8Array(ab);
+          for (let i = 0; i < d.length; i++) d[i] ^= 0x5a;
+          el.src = URL.createObjectURL(new Blob([d], { type: 'audio/mpeg' }));
+          this.theme.ready = true;
+          if (this.musicOn) el.play().catch(() => {});
+        }).catch(() => { this.theme.failed = true; if (this.musicOn) this._pad(true); });
         el.addEventListener('error', () => { this.theme.failed = true; if (this.musicOn) this._pad(true); });
       }
       if (this.theme.failed) { this._pad(true); return; }
-      this.theme.el.play().catch(() => { this.theme.failed = true; this._pad(true); });
+      if (this.theme.ready) this.theme.el.play().catch(() => { this.theme.failed = true; this._pad(true); });
       this.theme.g.gain.cancelScheduledValues(t);
       this.theme.g.gain.setTargetAtTime(level, t, 0.6);
     } else {

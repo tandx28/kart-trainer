@@ -18,6 +18,7 @@ class EngineProcessor extends AudioWorkletProcessor {
       { name: 'pitch', defaultValue: 1, minValue: 0.5, maxValue: 2, automationRate: 'k-rate' },
       { name: 'gain', defaultValue: 0, minValue: 0, maxValue: 2, automationRate: 'k-rate' },
       { name: 'cylinders', defaultValue: 2, minValue: 1, maxValue: 8, automationRate: 'k-rate' },
+      { name: 'electric', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'character', defaultValue: 0.5, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
     ];
   }
@@ -48,6 +49,19 @@ class EngineProcessor extends AudioWorkletProcessor {
     return this.seed / 4294967296;
   }
 
+  // Electric motor: a soft whine with gear harmonics that follows rpm, silent at rest.
+  motor(L, R, rpm, thr, pitch, gain) {
+    const sr = this.sr;
+    for (let i = 0; i < L.length; i++) {
+      this.rpmS += (rpm - this.rpmS) * 0.0015;
+      this.thrS += (thr - this.thrS) * 0.002;
+      this.ePh = ((this.ePh || 0) + ((this.rpmS / 60) * 8 * pitch) / sr) % 1;
+      const a = this.ePh * 2 * Math.PI, lvl = Math.min(1, this.rpmS / 1500) * (0.05 + 0.11 * this.thrS);
+      const o = (Math.sin(a) + 0.35 * Math.sin(2 * a) + 0.12 * Math.sin(3 * a)) * lvl * gain;
+      L[i] = o; if (R !== L) R[i] = o;
+    }
+  }
+
   process(_in, outputs, p) {
     const out = outputs[0];
     const L = out[0], R = out[1] || out[0];
@@ -56,6 +70,7 @@ class EngineProcessor extends AudioWorkletProcessor {
     const targetRpm = p.rpm[0], targetThr = p.throttle[0], gain = p.gain[0];
     const cyl = Math.max(1, Math.round(p.cylinders[0]));
     const ch = p.character[0];
+    if (p.electric[0] > 0.5) { this.motor(L, R, targetRpm, targetThr, pitch, gain); return true; }
     // Resonator coefficients (pitch shifts everything for doppler).
     for (const r of this.res) {
       const w = (2 * Math.PI * r.f * (0.85 + ch * 0.3) * pitch) / sr;

@@ -126,7 +126,7 @@ export function buildVenue(track, night, opts = {}) {
   track.noTreeZones = [zone(-30, 16, 24), zone(-88, 9, 30), zone(-40, 40, 42), zone(-90, 30, 25)];
   void cafeP;
   // Kart staging / pit area beside the straight, past the clubhouse.
-  const paddock = buildPaddock(night, r, KART_SPECS, hw);
+  const paddock = buildPaddock(night, r, KART_SPECS, hw, track.def);
   place(paddock, -88, 1.4, false);
   if (out < 0) paddock.rotation.y += Math.PI;
   for (const p of paddock.userData.people) {
@@ -332,7 +332,7 @@ function buildCafe(night, sign, r) {
 // karts in herringbone rows under a green-roofed shelter, a marshal booth with a pit board
 // and flags, a weighing scale, fuel cans, a helmet rack, spare-tyre piles, staff in hi-vis
 // vests, and drivers queuing behind railings.
-function buildPaddock(night, r, specs, hw, crowd, toWorld) {
+function buildPaddock(night, r, specs, hw, def) {
   const g = new THREE.Group();
   const add = (geo, mat, x, y, z, ry = 0, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = shadow; m.receiveShadow = true; g.add(m); return m; };
   const L = 46, D = 16; // apron along the straight (x) and away from it (z)
@@ -368,10 +368,11 @@ function buildPaddock(night, r, specs, hw, crowd, toWorld) {
   }
   // Parked rental karts (driverless) in herringbone boxes; merged per material.
   const karts = new THREE.Group();
-  const liveries = ['stage2', 'stage2', 'ultra', 'stage2', 'twin', 'stage2', 'ultra', 'stage2'];
+  // The karts this venue offers, its main class most often.
+  const ids = def.karts.filter((id) => !def.soon?.includes(id));
   for (let k = 0; k < 8; k++) {
-    const spec = specs[liveries[k]];
-    const kart = buildKart(spec, { number: 11 + k, driver: false });
+    const id = k % 2 === 0 ? ids[0] : ids[((k - 1) / 2) % ids.length], spec = specs[id];
+    const kart = buildKart(spec, { number: 11 + k, driver: false, livery: def.liveries?.[id] });
     kart.traverse((o) => { o.userData.dynamic = false; });
     kart.position.set(-L / 2 + 3 + k * 4.2, 0, 9.2);
     kart.rotation.y = -Math.PI / 2 - 0.5;

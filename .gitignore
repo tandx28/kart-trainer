@@ -8,3 +8,4 @@ reference/*.json
 reference/*.wav
 .claude/
 pitch/
+reference/*.mp3

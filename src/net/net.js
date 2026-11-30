@@ -7,7 +7,7 @@
 // and every number is clamped before use.
 import { Peer } from 'peerjs';
 
-const PREFIX = 'kart-trainer-v1-';
+const PREFIX = 'kart-trainer-v2-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I confusion
 export const MAX_PLAYERS = 8;
 

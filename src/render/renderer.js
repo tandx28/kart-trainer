@@ -156,6 +156,7 @@ export class GameRenderer {
   }
 
   setTrack(world) {
+    this.trackDef = world.track.def;
     // Circuits are cached per track: rebuilding meshes and textures is the slow part of
     // switching sessions, so keep built circuits and just swap them in and out.
     if (this.circuit) this.scene.remove(this.circuit.group);
@@ -206,7 +207,7 @@ export class GameRenderer {
   }
 
   addKart(kart, opts = {}) {
-    const obj = buildKart(kart.spec, { color: kart.color, number: kart.id + 1, helmet: opts.helmet ?? 0xffffff, suit: opts.suit });
+    const obj = buildKart(kart.spec, { color: kart.color, number: kart.id + 1, helmet: opts.helmet ?? 0xffffff, suit: opts.suit, livery: kart.color === kart.spec.color ? this.trackDef?.liveries?.[kart.spec.id] : undefined });
     if (opts.ghost) {
       obj.traverse((o) => {
         if (o.isMesh) {

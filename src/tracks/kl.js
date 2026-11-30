@@ -1,6 +1,7 @@
 // KL international kart circuit: rhythm sections, technical corners. Direction assumed from OSM node order.
 // Geometry: OpenStreetMap way 1553797207 (© OpenStreetMap contributors, ODbL), projected to
-// metres (x east, y south). Scaled to the published lap length. Corners, start/finish and
+// metres (x east, y south). Scaled to 976 m. NOTE: RUD's site lists its KL circuit at
+// 1,580 m (December 2026), so this is probably not the full current layout. Corners, start/finish and
 // DRS zones are detected automatically from the layout.
 export default {
   id: 'kl',
@@ -13,7 +14,10 @@ export default {
   indoor: false,
   autoLayout: true,
   // Pro-AI reference times (no published real-world lap times for this layout).
-  targets: {"stage2": 65.3, "ultra": 60.0, "twin": 69.0},
+  // Karts on the venue's price list (Basic E is listed there as coming soon).
+  karts: ['stage2', 'super', 'stage3', 'basice'],
+  soon: ['basice'],
+  targets: { stage2: 65.3, super: 63.6, stage3: 61.9, basice: 120.7 },
   targetsAreAI: true,
   points: [
     [-60.46, -13.68], [-59.96, -49.94], [-25.73, -50.92], [-3.85, -51.55], [1.8, -47.12], [2.73, -27.94],

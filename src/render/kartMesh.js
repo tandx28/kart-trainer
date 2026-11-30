@@ -286,6 +286,14 @@ function handPoint(st, s, out) {
 export const LIVERIES = {
   stage2: { base: 0xf1f3f6, main: 0x1d2b4f, stripe: 0xd62828, accent: 0xffc400 },
   ultra: { base: 0xf4f5f2, main: 0x16181b, stripe: 0xa8d61a, accent: 0xc6ef2a },
+  super: { base: 0xf3f2f6, main: 0x3b2a5c, stripe: 0x7d35c9, accent: 0xffc400 },
+  stage3: { base: 0xe9edf2, main: 0x28336b, stripe: 0xb4dc2a, accent: 0xffc400 },
+  basice: { base: 0x17191d, main: 0x1f5fd0, stripe: 0xf2c21a, accent: 0xf2c21a },
+  sk4t: { base: 0xeef0f7, main: 0x3a35a8, stripe: 0x8b5cf0, accent: 0xffc400 },
+  sk4tplus: { base: 0xf2f5ee, main: 0x17191c, stripe: 0x86d61f, accent: 0xffc400 },
+  gp125: { base: 0xf6f4f2, main: 0xe0307f, stripe: 0x9ae01f, accent: 0xffc400 },
+  senior125: { base: 0xf4f1ee, main: 0x1b1d22, stripe: 0xe0601f, accent: 0xff8a2a },
+  dd125: { base: 0xe9e6f2, main: 0x3d1668, stripe: 0x9a5be0, accent: 0xd8c2ff },
   twin: { base: 0x1f5fbf, main: 0x0f2a5a, stripe: 0xffd400, accent: 0xffd400 },
 };
 
@@ -326,12 +334,29 @@ function extrudeProfile(pts, depth, bevel, holes = []) {
   return g;
 }
 
+// Open racing-kart bodywork: low side pods, rear bumper, front bumper hoop. No cage.
+function sprintBody(body, { fx, rx, W, hw, bodyMat, mainMat, cage, M }) {
+  const len = fx - rx - 0.36, cx = (fx + rx) / 2;
+  for (const s of [-1, 1]) {
+    const g = extrudeProfile([[0, 0.02], [len, 0], [len + 0.03, 0.08], [len - 0.06, 0.16], [0.1, 0.2], [0, 0.17]], 0.2, 0.035);
+    sculpt(g, (x, y, z) => [x, y - Math.max(0, z * s) * 0.35 * (y > 0.1 ? 1 : 0), z]);
+    projectUV(g, 'x', 'y', s < 0);
+    const pod = new THREE.Mesh(g, bodyMat); pod.position.set(cx - len / 2, 0.06, s * (hw - 0.1)); body.add(pod);
+    body.add(rod(V(cx - 0.15, 0.12, s * 0.28), V(cx - 0.15, 0.12, s * (hw - 0.12)), 0.012, cage));
+    body.add(rod(V(cx + 0.15, 0.12, s * 0.28), V(cx + 0.15, 0.12, s * (hw - 0.12)), 0.012, cage));
+    body.add(rod(V(rx - 0.05, 0.12, s * 0.28), V(rx - 0.3, 0.15, s * 0.3), 0.014, cage));
+  }
+  const rear = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.17, W - 0.1, 4, 0.045), mainMat); rear.position.set(rx - 0.3, 0.16, 0); body.add(rear);
+  body.add(bentTube([V(fx + 0.1, 0.09, -0.3), V(fx + 0.4, 0.1, -0.34), V(fx + 0.52, 0.1, 0), V(fx + 0.4, 0.1, 0.34), V(fx + 0.1, 0.09, 0.3)], 0.013, cage));
+  void M;
+}
+
 export function buildKart(spec, { color = spec.color, number = 1, helmet: helmetColor = 0xffffff, suit = 0x1e2430, livery, driver = true } = {}) {
   const M = mats();
   const root = new THREE.Group();
   const body = new THREE.Group(); // rolls/pitches with load transfer
   root.add(body);
-  const twin = spec.seats > 1;
+  const twin = spec.seats > 1, open = spec.style === 'sprint', electric = spec.style === 'electric';
   const lv = livery || (spec.color === color ? LIVERIES[spec.id] : null) || { base: 0xf1f3f6, main: color, stripe: 0x222222, accent: 0xffffff };
   const liv = liveryTexture(lv);
   const bodyMat = new THREE.MeshPhysicalMaterial({ map: liv, roughness: 0.3, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.08 });
@@ -362,6 +387,7 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
   floor.position.set((fx + rx) / 2 + 0.08, y0 + 0.024, 0); body.add(floor);
 
   // ---- Tubular bumper cage (two levels, outboard of the wheels) ----
+  if (!open) {
   const xf = fx + 0.62, xr = rx - 0.42, zc = W / 2 + 0.24, r1 = 0.019;
   const loop = (y, inset) => [
     V(xf - 0.08, y, -(zc - 0.32 - inset)), V(xf, y, -(zc - 0.45 - inset) * 0.3), V(xf, y, (zc - 0.45 - inset) * 0.3), V(xf - 0.08, y, zc - 0.32 - inset),
@@ -384,10 +410,11 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
   }
   body.add(bentTube([V(xf - 0.14, 0.26, -(zc - 0.38)), V(xf - 0.06, 0.27, 0), V(xf - 0.14, 0.26, zc - 0.38)], r1 * 0.9, cage));
   body.add(bentTube([V(xr + 0.1, 0.22, -(zc - 0.2)), V(xr + 0.04, 0.3, 0), V(xr + 0.1, 0.22, zc - 0.2)], r1 * 0.9, cage));
+  }
 
   // ---- Front fairing: low faceted wedge between the front wheels ----
   const nose = new THREE.Group(); nose.userData.dynamic = true; body.add(nose);
-  const noseW = twin ? 1.0 : 0.86;
+  const noseW = twin || open ? 1.0 : 0.86;
   const fairingGeo = extrudeProfile([[0, 0], [0.5, 0], [0.56, 0.04], [0.5, 0.09], [0.22, 0.14], [0.0, 0.16], [-0.04, 0.08]], noseW, 0.035);
   // Faceted wedge: narrower at the top and towards the tip, with a raised centre ridge.
   sculpt(fairingGeo, (x, y, z) => {
@@ -396,7 +423,7 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
   });
   projectUV(fairingGeo, 'x', 'z');
   const fairing = new THREE.Mesh(fairingGeo, bodyMat); fairing.position.set(fx - 0.02, 0.06, 0); nose.add(fairing);
-  for (const s of [-1, 1]) {
+  if (!open) for (const s of [-1, 1]) {
     // Raised corner fins at the outside of the fairing.
     const finGeo = extrudeProfile([[0, 0], [0.24, 0], [0.18, 0.12], [0.02, 0.17]], 0.07, 0.015);
     projectUV(finGeo, 'x', 'y');
@@ -414,6 +441,8 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
   plate.position.copy(pc); plate.lookAt(pc.clone().add(nrm)); body.add(plate);
 
   // ---- Side pods with rear wheel arches, wrapping into the rear deck ----
+  if (open) sprintBody(body, { fx, rx, W, hw, bodyMat, mainMat, cage, M });
+  else {
   const podLen = fx - rx + 0.15;
   for (const s of [-1, 1]) {
     // Profile x runs from the rear end (rear axle at x = 0.34); the bottom edge rises over
@@ -447,8 +476,14 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
   rearPanel.position.set(rx - 0.405, 0.24, 0); body.add(rearPanel);
   const tankBox = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.1, 0.14, 2, 0.03), M.plastic); tankBox.position.set(rx - 0.2, 0.42, -0.3); body.add(tankBox);
   const tankCap = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.02, 12), M.darkMetal); tankCap.position.set(rx - 0.2, 0.48, -0.3); body.add(tankCap);
+  }
 
   // ---- Engine (red 4-stroke single) on the right, visible through the pod ----
+  if (electric) {
+    // Battery packs either side of the seat, no engine.
+    for (const s of [-1, 1]) { const b = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.16, 0.16, 3, 0.03), M.plastic); b.position.set(-0.08, 0.2, s * (W / 2 - 0.3)); body.add(b); }
+  } else {
+  const twoStroke = open && spec.hp > 25;
   const ex = rx + 0.18, ez = W / 2 - 0.28;
   const engMat = M.engineRed;
   const block = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.2, 0.22, 3, 0.03), M.engine); block.position.set(ex, 0.2, ez); body.add(block);
@@ -457,9 +492,16 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
   body.add(cyl);
   const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.07, 28), engMat); fan.rotation.x = Math.PI / 2; fan.position.set(ex, 0.24, ez + 0.13); body.add(fan);
   for (let k = 0; k < 8; k++) { const vane = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.06, 0.012), M.darkMetal); const a = (k / 8) * Math.PI * 2; vane.position.set(ex + Math.cos(a) * 0.06, 0.24 + Math.sin(a) * 0.06, ez + 0.17); vane.rotation.z = a; body.add(vane); }
+  if (twoStroke) {
+    // Tuned expansion-chamber exhaust along the side, and a radiator on the other side.
+    const pipe = [[0.02, 0], [0.028, 0.08], [0.06, 0.24], [0.06, 0.4], [0.03, 0.56], [0.022, 0.66]].map(([r, y]) => new THREE.Vector2(r, y));
+    const ch = new THREE.Mesh(new THREE.LatheGeometry(pipe, 20), M.exhaust); ch.rotation.z = Math.PI / 2; ch.position.set(ex + 0.2, 0.32, ez + 0.16); body.add(ch);
+    const rad = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.3, 0.2, 2, 0.015), M.darkMetal); rad.position.set(-0.02, 0.32, -(W / 2 - 0.28)); rad.rotation.z = 0.35; body.add(rad);
+  }
   const muffler = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.24, 18), M.exhaust); muffler.rotation.z = Math.PI / 2; muffler.position.set(ex - 0.24, 0.3, ez - 0.05); body.add(muffler);
   body.add(rod(V(ex - 0.02, 0.2, W / 2 - 0.25), V(rx, rR + 0.08, W / 2 - 0.25), 0.008, M.chain));
   body.add(rod(V(ex - 0.02, 0.14, W / 2 - 0.25), V(rx, rR - 0.08, W / 2 - 0.25), 0.008, M.chain));
+  }
 
   // ---- Seats with harness, roll bar, steering, drivers ----
   const seats = twin ? [[-0.06, -0.26], [-0.06, 0.26]] : [[-0.1, 0]];
@@ -471,7 +513,7 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
     const shell = new THREE.Mesh(new THREE.LatheGeometry(prof, 28, Math.PI * 0.5, Math.PI), M.seat);
     shell.position.set(sx - 0.06, 0.12, sz); shell.rotation.z = 0.28; body.add(shell);
     // 4-point harness straps over the seat back.
-    for (const s of [-1, 1]) {
+    if (!open) for (const s of [-1, 1]) {
       const strap = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.32, 0.045), strapMat);
       strap.position.set(sx - 0.175, 0.46, sz + s * 0.08); strap.rotation.z = 0.28; body.add(strap);
     }
@@ -486,6 +528,7 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
     }
   });
   // Roll bar behind the seat(s): twin uprights, rounded top, padded headrest, braces.
+  if (!open) {
   const rbZ = twin ? 0.5 : 0.17, rbX = rx + 0.02, rbTop = 1.08;
   body.add(bentTube([V(rbX, 0.3, -rbZ), V(rbX - 0.01, rbTop - 0.12, -rbZ), V(rbX - 0.015, rbTop, -rbZ * 0.6), V(rbX - 0.015, rbTop, rbZ * 0.6), V(rbX - 0.01, rbTop - 0.12, rbZ), V(rbX, 0.3, rbZ)], 0.02, cage));
   body.add(rod(V(rbX - 0.005, 0.66, -rbZ), V(rbX - 0.005, 0.66, rbZ), 0.016, cage));
@@ -493,6 +536,7 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
   for (const [sx, sz] of seats) {
     const pad = new THREE.Mesh(new RoundedBoxGeometry(0.05, 0.3, 0.2, 3, 0.03), M.pad);
     pad.position.set(rbX + 0.02, 0.86, sz); body.add(pad);
+  }
   }
 
   // ---- Wheels ----

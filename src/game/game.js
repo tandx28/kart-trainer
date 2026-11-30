@@ -2,7 +2,7 @@
 // the fixed-step simulation loop, player input, ghosts, records, HUD, audio and rumble.
 import { World, PHYS_DT, AI_TIERS, isTrackCached } from './world.js';
 import { AIDriver } from '../ai/aiDriver.js';
-import { KART_SPECS, KART_IDS } from '../physics/kartSpecs.js';
+import { KART_SPECS, kartFor, powerText } from '../physics/kartSpecs.js';
 import { TRACKS, TRACK_BY_ID } from '../tracks/index.js';
 import { GameRenderer } from '../render/renderer.js';
 import { Input } from '../input/input.js';
@@ -33,7 +33,7 @@ const MODES = {
   tour: { name: 'Track Tour', desc: 'A guided lap at reduced speed. Each corner is explained as you approach it.' },
   practice: { name: 'Practice', desc: 'Free laps with every learning aid. No time limit.' },
   session: { name: 'Real Session', desc: 'A 10-minute practice, like a paid session at the track. Beat your best before the flag.' },
-  timetrial: { name: 'Time Trial', desc: 'Hot laps against your best-lap ghost and the real reference time. DRS off.' },
+  timetrial: { name: 'Time Trial', desc: 'Hot laps against your best-lap ghost and the reference time. DRS off.' },
   race: { name: 'Race', desc: 'Standing start against AI opponents. Full contact.' },
 };
 const MODE_IDS = Object.keys(MODES);
@@ -154,8 +154,8 @@ export class Game {
     const setup = this._screen('menu-setup');
     const sl = setup.querySelector('.list');
     const rows = {
-      track: cycler('Track', () => TRACKS.map((t) => t.id), () => this.cfg.track, (v) => { this.cfg.track = v; this._previewTrack(v); this._updateSetupInfo(); }, (v) => TRACK_BY_ID[v].fullName),
-      kart: cycler('Kart', KART_IDS, () => this.cfg.kart, (v) => { this.cfg.kart = v; this._updateSetupInfo(); }, (v) => `${KART_SPECS[v].name} · ${KART_SPECS[v].hp} HP`),
+      track: cycler('Track', () => TRACKS.map((t) => t.id), () => this.cfg.track, (v) => { this.cfg.track = v; this._fitKart(); this._previewTrack(v); this._updateSetupInfo(); }, (v) => TRACK_BY_ID[v].fullName),
+      kart: cycler('Kart', () => TRACK_BY_ID[this.cfg.track].karts, () => this.cfg.kart, (v) => { this.cfg.kart = v; this._updateSetupInfo(); }, (v) => `${KART_SPECS[v].name} · ${powerText(KART_SPECS[v])}`),
       opponents: cycler('Opponents', [1, 2, 3, 4, 5, 6, 7], () => this.cfg.opponents, (v) => { this.cfg.opponents = v; }),
       tier: cycler('AI difficulty', TIER_IDS, () => this.cfg.tier, (v) => { this.cfg.tier = v; }, (v) => AI_TIERS[v].name),
       laps: cycler('Laps', [3, 4, 5, 6, 8, 10, 12, 15], () => this.cfg.laps, (v) => { this.cfg.laps = v; }),
@@ -268,8 +268,8 @@ export class Game {
     const lo = (this.lobbyCfg = { track: this.cfg.track, kart: this.cfg.kart, laps: 5 });
     const push = () => this.net?.setLobbySettings({ ...lo });
     this.lobbyRows = {
-      track: cycler('Track', () => TRACKS.map((t) => t.id), () => lo.track, (v) => { lo.track = v; push(); }, (v) => TRACK_BY_ID[v].fullName),
-      kart: cycler('Kart', KART_IDS, () => lo.kart, (v) => { lo.kart = v; push(); }, (v) => KART_SPECS[v].name),
+      track: cycler('Track', () => TRACKS.map((t) => t.id), () => lo.track, (v) => { lo.track = v; lo.kart = kartFor(TRACK_BY_ID[v], lo.kart); this.lobbyRows.kart._render(); push(); }, (v) => TRACK_BY_ID[v].fullName),
+      kart: cycler('Kart', () => TRACK_BY_ID[lo.track].karts, () => lo.kart, (v) => { lo.kart = v; push(); }, (v) => `${KART_SPECS[v].name} · ${powerText(KART_SPECS[v])}`),
       laps: cycler('Laps', [3, 4, 5, 6, 8, 10], () => lo.laps, (v) => { lo.laps = v; push(); }),
       start: button('Start race', () => this._mpStartRace(), 'primary'),
     };
@@ -350,7 +350,7 @@ export class Game {
 
   // Start (or restart) an online race from the host's start message.
   _startOnline(info) {
-    if (!TRACK_BY_ID[info.track] || !KART_SPECS[info.kart]) return;
+    if (!Object.hasOwn(TRACK_BY_ID, info.track) || !TRACK_BY_ID[info.track].karts.includes(info.kart)) return;
     const net = this.net;
     this.cfg.track = info.track; this.cfg.kart = info.kart; this.cfg.laps = info.laps;
     this.cfg.mode = 'race';
@@ -544,6 +544,7 @@ export class Game {
   // from the pause menu.
   startTutorial() {
     this.cfg.mode = 'tutorial';
+    this.cfg.kart = 'stage2';
     this.cfg.track = 'medini';
     this.startSession();
     const t = (this.tut = { step: 0, t: 0, dist: 0, peak: 0, cam0: this.camMode, revDone: false });
@@ -602,7 +603,14 @@ export class Game {
     );
   }
 
+  // Keep the chosen kart if this track offers it, else take the track's first.
+  _fitKart() {
+    this.cfg.kart = kartFor(TRACK_BY_ID[this.cfg.track], this.cfg.kart);
+    this.setupRows?.kart._render();
+  }
+
   _updateSetupInfo() {
+    this._fitKart();
     const s = this.screens.setup.el;
     const m = this.cfg.mode;
     s.querySelector('h1').textContent = MODES[m].name;
@@ -622,6 +630,7 @@ export class Game {
       el('div', 'kicker', 'Kart'),
       el('h2', '', spec.name),
       el('p', '', spec.blurb),
+      ...(t.soon?.includes(spec.id) ? [el('p', 'stat', 'Listed as coming soon at this circuit')] : []),
       el('p', 'stat', `${t.targetsAreAI ? 'Pro AI reference' : 'Reference lap'}: ${fmtTime(t.targets[spec.id])}`),
       el('p', 'stat', `Your best: ${rec ? fmtTime(rec.time) : '—'}`),
     );
@@ -633,7 +642,7 @@ export class Game {
     const hd = el('tr');
     ['Track', 'Kart', 'Best', 'Reference', 'Gap'].forEach((h) => hd.append(el('th', '', h)));
     tbl.append(hd);
-    for (const t of TRACKS) for (const k of KART_IDS) {
+    for (const t of TRACKS) for (const k of t.karts) {
       const r = Store.loadRecord(t.id, k);
       const tr = el('tr');
       const ref = t.targets[k];
@@ -668,10 +677,10 @@ export class Game {
     this.gfx.removeKarts();
     this.gfx.setTrack(w);
     this.gfx.setNight(this.settings.night);
-    if (this.overlayFor !== w) this.gfx.buildOverlays(w, KART_SPECS.stage2);
+    if (this.overlayFor !== w) this.gfx.buildOverlays(w, KART_SPECS[def.karts[0]]);
     this.gfx.setAids({ line: false, markers: false });
     for (let i = 0; i < 4; i++) {
-      const k = w.addKart(KART_SPECS[KART_IDS[i % 3]], { ai: AI_TIERS[TIER_IDS[i % 4]], color: AI_COLORS[i] });
+      const k = w.addKart(KART_SPECS[def.karts[i % Math.min(3, def.karts.length)]], { ai: AI_TIERS[TIER_IDS[i % 4]], color: AI_COLORS[i] });
       w.placeAt(k, i * 30, (i % 2 ? 1 : -1) * 1.2);
       this.gfx.addKart(k, { helmet: AI_COLORS[(i + 3) % 8] });
     }
@@ -721,9 +730,10 @@ export class Game {
   // ---------- Sessions ----------
   startSession() {
     const c = this.cfg, def = TRACK_BY_ID[c.track];
-    const spec = KART_SPECS[c.mode === 'tour' ? 'stage2' : c.kart];
+    c.kart = kartFor(def, c.kart);
+    const spec = KART_SPECS[c.mode === 'tour' ? def.karts[0] : c.kart];
     const race = c.mode === 'race';
-    const w = new World(def, { drs: race && this.settings.drs, damage: this.settings.damage && c.mode !== 'tour', laps: race ? c.laps : 0 });
+    const w = new World(def, { spec, drs: race && this.settings.drs, damage: this.settings.damage && c.mode !== 'tour', laps: race ? c.laps : 0 });
     this.world = w; this.preview = null;
     this.gfx.removeKarts();
     this.gfx.setTrack(w);

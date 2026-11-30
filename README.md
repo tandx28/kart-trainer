@@ -13,9 +13,9 @@ monitors). It works with an 8BitDo Ultimate 2 or any XInput controller, and with
 
 | Circuit | Length | Corners | Source | Reference times |
 |---|---|---|---|---|
-| Medini Full Circuit (Iskandar Puteri, Johor) | 874 m | 16 | Published circuit map | Real lap (59.7 s, Stage 2) |
+| Medini Full Circuit (Iskandar Puteri, Johor) | 874 m | 16 | Published circuit map | 59.7 s from a video title, rest estimated |
 | Sepang International Kart Track (Selangor) | 1,247 m | 12 (auto) | OpenStreetMap way 107364047 | Pro AI |
-| KL International Kart Circuit | 976 m | 18 (auto) | OpenStreetMap way 1553797207 | Pro AI |
+| KL International Kart Circuit (RUD lists 1,580 m) | 976 m | 18 (auto) | OpenStreetMap way 1553797207 | Pro AI |
 
 All three run clockwise. Sepang's direction is confirmed by the OSM one-way tag. KL's
 direction is assumed from the OSM node order. Corners and DRS zones on the OSM tracks are
@@ -26,15 +26,21 @@ satellite screenshot and a track file can be traced from it, the same way as Med
 
 ## Karts
 
-The three classes match the karts offered at Medini:
+Each circuit offers the karts on RUD's published price list for it (read 1 December 2026):
 
-| Kart | Power | Reference lap (Medini) |
-|---|---|---|
-| Stage 2 | 10 HP | 59.7 s |
-| Ultra Stage | 13 HP | ~55 s |
-| Super Twin (two-seater) | 12 HP | ~63 s |
+| Circuit | Karts (Pro AI / reference lap) |
+|---|---|
+| Medini | Stage 2 10 HP (59.7 s), Ultra Stage 13 HP (55.0 s), Super Twin 12 HP (63.0 s) |
+| Sepang | Ultra Stage 13 HP (70.2 s), Super Twin 12 HP (82.4 s), 4T Superkart 15 HP (63.5 s), 4T Superkart Plus 17 HP (61.7 s), 125 GP Superkart 32 HP (52.8 s), 125 Senior 30 HP (53.3 s), 125 Direct Drive 34 HP (52.5 s) |
+| KL | Stage 2 10 HP (65.3 s), Super Stage 11 HP (63.6 s), Stage 3 12 HP (61.9 s), Basic E 1.5 kW electric (120.7 s, listed as coming soon) |
 
-The Pro AI is calibrated to lap within about 1% of these reference times.
+- Power comes from the price lists (two-strokes: published engine data, shown under generic names). Grip, mass and top speed are
+  estimates. The 59.7 s
+  Medini lap comes from a video title (class assumed); the other Medini times are estimates and
+  the rest are Pro AI laps in the simulator.
+- Superkarts and two-strokes are open racing karts without a bumper cage. The Direct Drive's two-speed
+  gearbox is not modelled.
+- The optimal line is computed separately for rental karts, 4T superkarts and two-strokes.
 
 ## Modes
 
