@@ -1,17 +1,14 @@
 // Learning from players' driving.
 //
 // While a player drives a clean lap, the lateral position, speed and elapsed time are
-// sampled every BIN metres. The fastest laps per track and kart are kept. The guide (the
-// optimal line, its speed colours and the brake markers) is rebuilt from them: the track is
-// split into short windows, and in every window where a player went faster than the
-// computed line predicts, the player's line and speeds replace the computed ones. So the
-// guide improves as people find faster ways round.
+// sampled every BIN metres. The fastest laps per track and kart are kept, and their lines
+// are offered to the guide as alternatives (see learnSteps).
 //
 // Everything stays on this device. Players can switch learning off in Settings. A shared
 // "community" line needs a server; COMMUNITY_ENDPOINT is the hook for it and is empty
 // (disabled), so no lap data ever leaves the browser.
 
-import { lineFromOffset } from '../track/racingLine.js';
+import { lineFromOffset, speedProfile } from '../track/racingLine.js';
 
 export const BIN = 2; // metres per sample
 export const KEEP = 5; // fastest laps stored per track and kart
@@ -117,69 +114,49 @@ export function learnedCount() {
 }
 
 // ---------- Building the learned guide ----------
-// track: TrackModel, line/profile: the computed line and its speed profile for this kart.
-// refLap: the reference lap time actually achieved on the computed line (the calibrated Pro
-// pace). The speed profile is a theoretical limit nobody reaches, so each window's model
-// time is scaled by refLap / profile.lapTime: a player's section counts when it beats the
-// reference pace there.
-// Returns null when no stored lap beats the computed line anywhere, otherwise
-// { line, profile, windows, total } where `windows` counts the windows taken from players.
-export function buildLearnedGuide(track, line, profile, laps, refLap = profile.lapTime) {
+// The players' laps propose lines; the lap-time model judges them. For every window the
+// guide line is pulled towards a stored lap's line, and the change is kept only if the whole
+// lap gets faster on the same speed model that scored the computed line. The result can
+// therefore never be slower than the computed line. Speeds always come from the model on
+// the accepted line, not from the recorded lap.
+//
+// A generator (it yields after every trial) so the game can spread the work over frames.
+// Returns null when nothing helped, else { line, profile, windows, total, gain }.
+export function* learnSteps(track, line, spec, laps) {
   if (!laps.length) return null;
-  const n = track.n, nb = laps[0].d.length, perBin = BIN / track.ds;
-  // Model time to reach every bin.
-  const tModel = new Float64Array(nb + 1);
-  let acc = 0, b = 0;
-  for (let i = 0; i < n; i++) {
-    while (b < nb && i >= Math.round(b * perBin)) tModel[b++] = acc;
-    acc += line.segLen[i] / Math.max(0.5, profile.v[i]);
-  }
-  while (b <= nb) tModel[b++] = acc;
-  const scale = Math.max(1, refLap / Math.max(1, acc));
-  const tLap = (l, bin) => (bin >= nb ? l.time : l.t[bin] / 1000);
-
-  // For each window pick the fastest source: -1 = computed line, k = stored lap k.
-  const nW = Math.ceil(nb / WINDOW), pick = new Int8Array(nW).fill(-1);
-  let windows = 0;
-  for (let w = 0; w < nW; w++) {
-    const b0 = w * WINDOW, b1 = Math.min(nb, b0 + WINDOW);
-    let best = (tModel[b1] - tModel[b0]) * scale * 0.995; // must beat the reference pace by 0.5 %
-    laps.forEach((l, k) => { const dt = tLap(l, b1) - tLap(l, b0); if (dt > 0 && dt < best) { best = dt; pick[w] = k; } });
-    if (pick[w] >= 0) windows++;
-  }
-  if (!windows) return null;
-
-  // Offsets and speeds per track point, then smoothed across window joins.
-  const hw = track.halfWidth - 0.75;
-  const off = new Float64Array(n), v = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const fb = i / perBin, bin = Math.min(nb - 1, Math.floor(fb)), w = Math.floor(bin / WINDOW), k = pick[w];
-    if (k < 0) { off[i] = line.offset[i]; v[i] = profile.v[i]; continue; }
-    const l = laps[k], nx = (bin + 1) % nb, f = fb - Math.floor(fb);
-    off[i] = Math.max(-hw, Math.min(hw, (l.d[bin] + (l.d[nx] - l.d[bin]) * f) / 100));
-    v[i] = (l.v[bin] + (l.v[nx] - l.v[bin]) * f) / 100;
-  }
-  const smooth = (a, r, passes) => {
-    for (let p = 0; p < passes; p++) {
-      const c = Float64Array.from(a);
-      for (let i = 0; i < n; i++) { let s = 0; for (let o = -r; o <= r; o++) s += c[(i + o + n) % n]; a[i] = s / (2 * r + 1); }
+  const n = track.n, nb = laps[0].d.length, perBin = BIN / track.ds, hw = track.halfWidth - 0.75;
+  let off = Float64Array.from(line.offset), cur = line, best = speedProfile(line, spec).lapTime;
+  const start = best, nW = Math.ceil(nb / WINDOW), won = new Set();
+  for (const l of laps) {
+    const own = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const fb = i / perBin, a = Math.min(nb - 1, Math.floor(fb)), f = fb - Math.floor(fb);
+      own[i] = (l.d[a] + (l.d[(a + 1) % nb] - l.d[a]) * f) / 100;
     }
-  };
-  smooth(off, 6, 3);
-  const learned = lineFromOffset(track, off);
-  // Keep speeds reachable with the kart's real braking (backward pass, two laps round).
-  const dec = profile.decel;
-  for (let r = 0; r < 2; r++) for (let i = n - 1; i >= 0; i--) {
-    const j = (i + 1) % n;
-    v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * dec * learned.segLen[i]));
+    for (let p = 0; p < 3; p++) { // smooth out steering wobble
+      const c = Float64Array.from(own);
+      for (let i = 0; i < n; i++) { let t = 0; for (let o = -8; o <= 8; o++) t += c[(i + o + n) % n]; own[i] = t / 17; }
+    }
+    for (let w = 0; w < nW; w++) {
+      const mid = Math.round((w + 0.5) * WINDOW * perBin), half = Math.round(WINDOW * perBin);
+      for (const gain of [0.6, 0.25]) {
+        const trial = Float64Array.from(off);
+        for (let o = -half; o <= half; o++) {
+          const i = (mid + o + n * 2) % n, k = gain * 0.5 * (1 + Math.cos((Math.PI * o) / half));
+          trial[i] = Math.max(-hw, Math.min(hw, off[i] + (own[i] - off[i]) * k));
+        }
+        const tl = lineFromOffset(track, trial), t = speedProfile(tl, spec).lapTime;
+        yield;
+        if (t < best - 0.002) { best = t; off = trial; cur = tl; won.add(w); break; }
+      }
+    }
   }
-  const braking = new Uint8Array(n);
-  for (let i = 0; i < n; i++) { const j = (i + 1) % n; braking[i] = (v[j] * v[j] - v[i] * v[i]) / (2 * Math.max(1e-6, learned.segLen[i])) < -3 ? 1 : 0; }
-  let lapTime = 0;
-  for (let i = 0; i < n; i++) lapTime += learned.segLen[i] / Math.max(0.5, v[i]);
-  return {
-    line: learned,
-    profile: { ...profile, v: Float64Array.from(v), braking, lapTime },
-    windows, total: nW,
-  };
+  if (!won.size) return null;
+  return { line: cur, profile: speedProfile(cur, spec), windows: won.size, total: nW, gain: start - best };
+}
+
+export function buildLearnedGuide(track, line, spec, laps) {
+  const it = learnSteps(track, line, spec, laps);
+  let r; do { r = it.next(); } while (!r.done);
+  return r.value;
 }

@@ -10,7 +10,7 @@ import { AudioEngine } from '../audio/audio.js';
 import { Menu, el, button, cycler, slider } from '../ui/menu.js';
 import { Hud, fmtTime, fmtDelta } from '../ui/hud.js';
 import * as Store from './storage.js';
-import { LapSampler, loadLaps, saveLap, clearLearned, learnedCount, buildLearnedGuide, BIN } from './learn.js';
+import { LapSampler, loadLaps, saveLap, clearLearned, learnedCount, buildLearnedGuide, learnSteps, BIN } from './learn.js';
 import { Coach } from './coach.js';
 import { LEGAL_SECTIONS, LEGAL_VERSION, LEGAL_UPDATED } from '../ui/legal.js';
 const now = () => performance.now();
@@ -161,7 +161,7 @@ export class Game {
       laps: cycler('Laps', [3, 4, 5, 6, 8, 10, 12, 15], () => this.cfg.laps, (v) => { this.cfg.laps = v; }),
       drs: cycler('DRS (push-to-pass)', [true, false], () => this.settings.drs, (v) => { this.settings.drs = v; this.saveSettings(); }, (v) => (v ? 'On' : 'Off')),
       damage: cycler('Damage', [false, true], () => this.settings.damage, (v) => { this.settings.damage = v; this.saveSettings(); }, (v) => (v ? 'On' : 'Off')),
-      coach: cycler('Driving coach', [false, true], () => this.settings.coach, (v) => { this.settings.coach = v; this.saveSettings(); }, (v) => (v ? 'On (brake / lift / accelerate cues)' : 'Off')),
+      coach: cycler('Driving coach', [false, true], () => this.settings.coach, (v) => { this.settings.coach = v; this.saveSettings(); }, (v) => (v ? 'On (one cue per corner phase)' : 'Off')),
     };
     Object.values(rows).forEach((r) => sl.append(r));
     sl.append(button('Start', () => this.loadThen('Loading track…', () => this.startSession()), 'primary'));
@@ -474,7 +474,7 @@ export class Game {
     try {
       const nb = Math.ceil(w.track.length / BIN);
       const laps = loadLaps(w.track.def.id, spec.id, nb);
-      const g = buildLearnedGuide(w.track, base.line, base.profile, laps, w.track.def.targets?.[spec.id]);
+      const g = buildLearnedGuide(w.track, base.line, spec, laps);
       if (g) return { line: g.line, profile: g.profile, learned: g };
     } catch { /* fall back to the computed line */ }
     return base;
@@ -494,28 +494,41 @@ export class Game {
     if (!lap) return;
     const w = this.world, nb = done.nb;
     if (!saveLap(w.track.def.id, s.spec.id, lap, nb)) return;
-    const before = this.guide?.learned?.windows || 0;
-    const g = this._buildGuide(w, s.spec);
-    const after = g.learned?.windows || 0;
-    if (after !== before) {
-      this.guide = g;
-      this.gfx.buildOverlays(w, s.spec, g.learned ? g : null);
-      this._applyLine();
-      if (after > before) this._learnMsg = { text: `Guide updated: your line is faster in ${after} of ${g.learned.total} sections`, t: 3.2 };
-    }
+    // Rebuild a little each frame so the lap doesn't hitch (see _stepLearn).
+    this._learning = { session: s, it: learnSteps(w.track, w.line, s.spec, loadLaps(w.track.def.id, s.spec.id, nb)) };
+  }
+
+  _stepLearn() {
+    const L = this._learning;
+    if (!L) return;
+    const s = this.session, w = this.world;
+    if (L.session !== s) { this._learning = null; return; }
+    const t0 = performance.now();
+    let r;
+    do { r = L.it.next(); } while (!r.done && performance.now() - t0 < 2);
+    if (!r.done) return;
+    this._learning = null;
+    const g = r.value, old = this.guide?.learned?.profile.lapTime ?? w.idealProfile(s.spec).lapTime;
+    if (!g || g.profile.lapTime > old - 0.002) return;
+    this.guide = { line: g.line, profile: g.profile, learned: g };
+    this.gfx.buildOverlays(w, s.spec, this.guide);
+    this._applyLine();
+    this._learnMsg = { text: `Guide updated from your lap: ${g.gain.toFixed(2)} s faster than the computed line`, t: 0.5 };
   }
 
   _updateCoach(dt) {
+    this._stepLearn();
     // The lap message shows first; the guide update follows it.
     if (this._learnMsg && this.state === 'playing' && (this._learnMsg.t -= dt) <= 0) { this.hud.message(this._learnMsg.text, 'good', 3); this._learnMsg = null; }
     const s = this.session, box = this._coachEl ||= this.ui.querySelector('#hud-coach');
-    const on = this.state === 'playing' && s && s.coach && this.player && this.world.phase === 'running' && !this.player.state.finished;
-    if (!on) { if (this._coachShown) { box.className = 'coach'; this._coachShown = false; } return; }
+    const on = this.state === 'playing' && s && s.mode !== 'tour' && (this.settings.coach || s.mode === 'tutorial') && this.player && this.world.phase === 'running' && !this.player.state.finished;
+    if (!on) { this.coach?.reset(); if (this._coachShown) { box.className = 'coach'; this._coachShown = false; } return; }
     const g = this.guide;
     const cue = this.coach.update(dt, this.world.track, g.line, g.profile, this.player);
     if (cue) {
       if (this.hud.cache.get('coach') !== cue.text) { box.textContent = cue.text; this.hud.cache.set('coach', cue.text); }
-      box.className = 'coach show ' + cue.kind;
+      const cls = 'coach show ' + cue.kind;
+      if (box.className !== cls) box.className = cls;
       this._coachShown = true;
       if (this.coach.changed && cue.kind === 'brake' && this.settings.coachSound) this.audio.beep(true);
     } else if (this._coachShown) { box.className = 'coach'; this._coachShown = false; }
@@ -727,7 +740,6 @@ export class Game {
       record: Store.loadRecord(def.id, spec.id), frames: [], recAcc: 0, sessionBest: null, bestFrames: null,
       lightsT: race ? 0 : null, goT: race ? 5 + 0.5 + Math.random() : null, lastLight: 0,
       timeLimit: c.mode === 'session' ? 600 : null, tourCorner: null, lookBack: false,
-      coach: c.mode !== 'tour' && (this.settings.coach || c.mode === 'tutorial'),
       sampler: c.mode !== 'tour' && this.settings.learnFromMe ? new LapSampler(w.track.length) : null, sampLap: null, sampDone: null,
     };
     const player = w.addKart(spec, { isPlayer: true, name: 'You', color: spec.color, ai: c.mode === 'tour' ? AI_TIERS.tour : null });

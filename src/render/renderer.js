@@ -10,7 +10,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildCircuit } from './trackMesh.js';
 import { buildKart, updateKartVisual } from './kartMesh.js';
-import { speedZone } from '../track/racingLine.js';
+import { speedZone, brakePoints } from '../track/racingLine.js';
 import * as TX from './textures.js';
 
 export const QUALITY = {
@@ -261,7 +261,7 @@ export class GameRenderer {
     const barMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, polygonOffset: true, polygonOffsetFactor: -6, depthWrite: false });
     const coneMat = new THREE.MeshStandardMaterial({ color: 0xff7a00, roughness: 0.5 });
     const coneGeo = new THREE.ConeGeometry(0.16, 0.45, 12);
-    for (const bp of world.brakeMarkers(spec)) {
+    for (const bp of brakePoints(tr, prof)) {
       const i = bp.i;
       // Board on the outside of the upcoming corner.
       let kAhead = 0;

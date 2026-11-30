@@ -1,59 +1,154 @@
-// Driving coach: short spoken-style cues ("BRAKE NOW", "LIFT", "TURN IN", "APEX –
-// ACCELERATE", "FOLLOW THE LINE") worked out from the guide line and its speed profile.
+// Driving coach: at most one short cue at a time, and each cue at most once per corner.
 //
-// The target speed allowed at each point ahead comes from a backward pass with the
-// kart's real braking (the same rule that colours the dynamic line). Comparing it with the
-// current speed tells the driver whether to brake, lift or push. Cues hold for a moment so
-// they don't flicker.
+//   approach  BRAKE (or LIFT for a small speed drop)
+//   entry     TURN IN, with the direction
+//   exit      ACCELERATE, if the driver is still off the throttle
+//   straight  FULL THROTTLE / FOLLOW THE LINE, only when that has been true for a while
+//
+// Braking is judged against what the corners ahead allow (profile.vCorner), never against
+// the profile's top speed or its acceleration limit, so DRS, a slipstream or a fast exit on
+// a straight can't trigger a braking cue.
 
-const LOOK = 240; // points ahead (0.5 m each = 120 m)
+const LOOK_M = 110;      // how far ahead corners are checked (m)
+const REACT = 0.3;       // time for the driver to react and the brakes to build up (s)
+const MIN_SHOW = 0.7;    // a cue stays up at least this long (s)
+const GAP = 0.3;         // pause between two non-urgent cues (s)
+
+const cache = new WeakMap();
+
+// Corners of a guide: the local speed minima, each with its turn-in point.
+export function findCorners(line, profile) {
+  let c = cache.get(profile);
+  if (c) return c;
+  const { v } = profile, n = line.n, lo = [];
+  // Walk from the fastest point; a minimum counts once speed has dropped and risen by 6 %.
+  let s0 = 0; for (let i = 1; i < n; i++) if (v[i] > v[s0]) s0 = i;
+  let max = v[s0], min = Infinity, at = -1;
+  for (let k = 1; k <= n; k++) {
+    const i = (s0 + k) % n;
+    if (at < 0) { if (v[i] > max) max = v[i]; else if (v[i] < max * 0.94) { min = v[i]; at = i; } }
+    else if (v[i] < min) { min = v[i]; at = i; }
+    else if (v[i] > min * 1.06) { lo.push(at); max = v[i]; at = -1; }
+  }
+  c = lo.map((apex) => {
+    let peak = apex;
+    for (let o = -16; o <= 16; o++) { const i = (apex + o + n) % n; if (Math.abs(line.curv[i]) > Math.abs(line.curv[peak])) peak = i; }
+    const k = line.curv[peak], dir = Math.sign(k);
+    let turn = apex;
+    for (let o = 0; o < 80; o++) { const i = (peak - o + n) % n; if (line.curv[i] * dir < Math.abs(k) * 0.3) break; turn = i; }
+    return { apex, turn, dir };
+  });
+  cache.set(profile, c);
+  return c;
+}
 
 export class Coach {
-  constructor() { this.cue = null; this.hold = 0; this._va = new Float32Array(LOOK); }
+  constructor() { this.reset(); }
 
-  // track, line, profile: the guide. kart: the player's kart (u, throttle, brake, state.proj).
-  // Returns { text, kind: 'brake' | 'lift' | 'go' | 'line' | 'turn', key } or null.
-  update(dt, track, line, profile, kart) {
-    const st = kart.state, n = track.n, i0 = st.proj.i, u = Math.max(0, kart.u);
-    const dec = profile.decel * 0.95, va = this._va;
-    let next = Infinity;
-    for (let j = LOOK - 1; j >= 0; j--) {
-      const idx = (i0 + j) % n;
-      next = Math.min(profile.v[idx], Math.sqrt(next * next + 2 * dec * track.ds));
-      va[j] = next;
+  reset() {
+    this.cue = null; this.shown = 0; this.gap = 0; this.changed = false;
+    this.corner = -1; this.done = {}; this.exit = null;
+    this.lazy = 0; this.off = 0; this.cool = 0; this.lastI = -1; this.profile = null;
+  }
+
+  // Deceleration needed (m/s2) to meet every corner limit ahead if braking starts `lead`
+  // seconds from now, and the share of speed that has to go.
+  _need(track, profile, i0, u, lead) {
+    const n = track.n, ds = track.ds, vc = profile.vCorner;
+    let need = 0, drop = 0;
+    for (let j = 2; j * ds < LOOK_M; j++) {
+      const lim = vc[(i0 + j) % n] * 1.02;
+      if (u <= lim) continue;
+      const a = (u * u - lim * lim) / (2 * Math.max(1.5, j * ds - u * lead));
+      if (a > need) need = a;
+      drop = Math.max(drop, 1 - lim / u);
     }
-    let cue = null;
-    const allowNow = va[4];
-    const thr = kart.throttle ?? 0, brk = kart.brake ?? 0;
-    // Distance to where the kart, at today's speed, must start braking.
-    let brakeIn = -1;
-    for (let j = 0; j < LOOK; j++) if (u > va[j] * 1.02) { brakeIn = j * track.ds; break; }
-    const dev = st.proj.d - line.offset[i0];
-    // Upcoming corner: line curvature well above the current curvature.
-    const curvNow = Math.abs(line.curv[i0]);
-    let turnIn = -1;
-    for (let j = 2; j < 30; j++) { if (Math.abs(line.curv[(i0 + j) % n]) > 0.06 && curvNow < 0.03) { turnIn = j * track.ds; break; } }
-    // Apex: near the local speed minimum of the corner.
-    const vHere = profile.v[i0], vPrev = profile.v[(i0 - 6 + n) % n], vNext = profile.v[(i0 + 6) % n];
-    const atApex = vHere < profile.vTop * 0.8 && vHere <= vPrev && vHere <= vNext + 0.05;
+    return { need, drop };
+  }
 
-    if (u < 2 && thr < 0.1) cue = { text: 'ACCELERATE', kind: 'go', key: 'go0' };
-    else if (u > allowNow * 1.03) cue = brk > 0.4 ? { text: 'KEEP BRAKING', kind: 'brake', key: 'brk2' } : { text: 'BRAKE NOW', kind: 'brake', key: 'brk' };
-    else if (u > allowNow * 0.99 && thr > 0.5) cue = { text: 'LIFT', kind: 'lift', key: 'lift' };
-    else if (brakeIn >= 0 && brakeIn < 10 && u > 6) cue = { text: `BRAKE IN ${Math.max(1, Math.round(brakeIn))} m`, kind: 'lift', key: 'brkIn' };
-    else if (Math.abs(dev) > 1.3) cue = { text: dev > 0 ? '◀ FOLLOW THE LINE' : 'FOLLOW THE LINE ▶', kind: 'line', key: dev > 0 ? 'l' : 'r' };
-    else if (turnIn >= 0 && turnIn < 6 && brk < 0.2) cue = { text: 'TURN IN', kind: 'turn', key: 'turn' };
-    else if (atApex && thr < 0.8 && brakeIn < 0) cue = { text: 'APEX – ACCELERATE', kind: 'go', key: 'apex' };
-    else if (thr < 0.7 && brakeIn < 0 && u < allowNow * 0.9) cue = { text: 'FULL THROTTLE', kind: 'go', key: 'full' };
+  _set(cue) {
+    if (cue?.key === this.cue?.key) return;
+    this.changed = !!cue;
+    if (!cue) this.gap = GAP;
+    this.cue = cue; this.shown = 0;
+  }
 
-    // Hold a cue for at least 0.45 s unless a braking cue overrides it.
-    this.hold -= dt;
-    const urgent = cue && cue.kind === 'brake' && this.cue?.kind !== 'brake';
-    if (this.hold > 0 && !urgent && this.cue && (!cue || cue.key !== this.cue.key)) return this.cue;
-    const changed = (cue?.key || null) !== (this.cue?.key || null);
-    if (changed) this.hold = 0.45;
-    this.cue = cue;
-    this.changed = changed;
-    return cue;
+  // Returns { text, kind: 'brake' | 'lift' | 'go' | 'line' | 'turn', key } or null.
+  // `changed` is true only on the frame a new cue appears.
+  update(dt, track, line, profile, kart) {
+    this.changed = false;
+    const st = kart.state, n = track.n, i = st.proj.i, u = kart.u;
+    // Reset after a teleport, or when the guide itself was replaced.
+    const jump = Math.min((i - this.lastI + n) % n, (this.lastI - i + n) % n) * track.ds;
+    if (this.profile !== profile || (this.lastI >= 0 && jump > 12)) this.reset();
+    this.profile = profile; this.lastI = i;
+    this.shown += dt; this.gap -= dt; this.cool -= dt;
+
+    // No coaching off the track, in the pits, sideways, backwards or nearly stopped.
+    const facing = Math.cos(kart.h) * track.tx[i] + Math.sin(kart.h) * track.tz[i];
+    if (Math.abs(st.proj.d) > track.halfWidth + 0.6 || facing < 0.6 || u < 2) {
+      this.lazy = this.off = 0;
+      this._set(null);
+      return null;
+    }
+
+    const thr = kart.throttle ?? 0, brk = kart.brake ?? 0, dec = profile.decel * 0.85;
+    const corners = findCorners(line, profile);
+    const ahead = (k) => ((k - i + n) % n) * track.ds;
+    let next = -1, best = Infinity;
+    corners.forEach((c, k) => { const d = ahead(c.apex); if (d < best) { best = d; next = k; } });
+    if (next !== this.corner) {
+      this.exit = this.corner >= 0 ? { k: this.corner, t: 0 } : null; // just passed an apex
+      this.corner = next; this.done = {};
+    }
+    const c = corners[next];
+    const now = this._need(track, profile, i, u, REACT);
+    const soon = this._need(track, profile, i, u, 1.1);
+    const inCorner = Math.abs(line.curv[i]) > 0.03;
+    const dev = st.proj.d - line.offset[i];
+    if (this.exit) this.exit.t += dt;
+    this.lazy = thr < 0.6 && brk < 0.1 && !inCorner && soon.need < dec * 0.3 ? this.lazy + dt : 0;
+    this.off = Math.abs(dev) > 1.7 && !inCorner && soon.need < dec * 0.5 ? this.off + dt : 0;
+
+    // Slowing down comes first and may replace any other cue. Once per corner, unless the
+    // driver ignored it and is now well past the braking point.
+    const slowing = this.cue?.kind === 'brake' || this.cue?.kind === 'lift';
+    const late = this.done.slow && this.done.slowT > 1.2 && brk < 0.2 && now.need > dec * 1.5 && !this.done.again;
+    if (this.done.slow) this.done.slowT += dt;
+    if (!slowing && brk < 0.3 && ((!this.done.slow && now.need > dec * 0.85) || late)) {
+      if (this.done.slow) this.done.again = true;
+      this.done.slow = true; this.done.slowT = 0;
+      if (now.drop > 0.1) this._set({ text: 'BRAKE', kind: 'brake', key: 'brake' + next });
+      else if (thr > 0.3) this._set({ text: 'LIFT', kind: 'lift', key: 'lift' + next });
+      return this.cue;
+    }
+
+    // Keep the current cue for its minimum time, then drop it as soon as it no longer applies.
+    if (this.cue) {
+      const k = this.cue.kind;
+      const obeyed = k === 'brake' ? brk > 0.3 || now.need < dec * 0.3
+        : k === 'lift' ? thr < 0.3 || now.need < dec * 0.3
+          : k === 'go' ? thr > 0.75 || soon.need > dec * 0.6
+            : k === 'line' ? Math.abs(dev) < 1.1 || inCorner : true;
+      if (this.shown >= MIN_SHOW && (obeyed || this.shown > 1.8)) this._set(null);
+      return this.cue;
+    }
+    if (this.gap > 0) return null;
+
+    const toTurn = ahead(c.turn), lead = Math.max(1, u * 0.25);
+    if (!this.done.turn && toTurn < lead && best < 60) {
+      this.done.turn = true;
+      this._set({ text: c.dir > 0 ? 'TURN IN ▶' : '◀ TURN IN', kind: 'turn', key: 'turn' + next });
+    } else if (this.exit && this.exit.t < 1.5 && thr < 0.5 && brk < 0.2 && soon.need < dec * 0.3) {
+      this.exit = null;
+      this._set({ text: 'ACCELERATE', kind: 'go', key: 'exit' + next });
+    } else if (this.cool <= 0 && this.lazy > 0.6) {
+      this.cool = 4;
+      this._set({ text: 'FULL THROTTLE', kind: 'go', key: 'full' });
+    } else if (this.cool <= 0 && this.off > 0.9) {
+      this.cool = 4;
+      this._set({ text: dev > 0 ? '◀ FOLLOW THE LINE' : 'FOLLOW THE LINE ▶', kind: 'line', key: 'line' });
+    }
+    return this.cue;
   }
 }

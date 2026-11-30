@@ -99,11 +99,12 @@ The Pro AI is calibrated to lap within about 1% of these reference times.
 
 ### Driving coach
 
-Turn it on in the race setup or in Settings (it is always on in the tutorial). Big cues tell
-you what to do next: **BRAKE NOW**, **KEEP BRAKING**, **BRAKE IN 8 m**, **LIFT**, **TURN IN**,
-**APEX – ACCELERATE**, **FULL THROTTLE** and **FOLLOW THE LINE** (with an arrow). They come
-from the same braking calculation as the dynamic line, so they react to your actual speed. An
-optional beep sounds on braking cues.
+Turn it on in the race setup or in Settings (it is always on in the tutorial; changing it
+mid-session applies at once). It shows one short cue at a time, at most once per corner:
+**BRAKE** or **LIFT**, **TURN IN** (with the direction), **ACCELERATE**, and on straights
+**FULL THROTTLE** or **FOLLOW THE LINE** if needed. Braking is judged against what the corners
+ahead allow, so DRS and slipstream speed on a straight never trigger it. An optional beep
+sounds once per BRAKE cue. `node tools/coachcheck.mjs` checks the cues against AI laps.
 
 ### The guide learns from your driving
 
@@ -111,9 +112,9 @@ On by default; switch it off in Settings (Learn from my driving), or on the firs
 
 - While you drive clean laps, your position and speed are sampled every 2 m. The 5 fastest
   laps per track and kart are kept.
-- The track is split into 24 m sections. Where one of your laps beat the reference pace in a
-  section, your line and speeds replace the computed ones there. The optimal line, brake
-  markers, dynamic line and coach all update, and a message tells you when they do.
+- Each lap's line is offered to the guide section by section. A change is kept only if it makes
+  the whole lap faster on the lap-time model, so learning can never make the guide slower.
+  The optimal line, brake boards, dynamic line and coach then update together.
 - The data stays on your device. Settings → Delete my lap data removes it.
 - A shared community line (everyone's laps) needs a server. `COMMUNITY_ENDPOINT` in
   `src/game/learn.js` is the hook for it and is empty, so nothing is uploaded.

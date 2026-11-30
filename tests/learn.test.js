@@ -3,6 +3,8 @@ import { World, PHYS_DT, AI_TIERS } from '../src/game/world.js';
 import { KART_SPECS } from '../src/physics/kartSpecs.js';
 import medini from '../src/tracks/medini.js';
 import { LapSampler, buildLearnedGuide, saveLap, loadLaps, clearLearned, BIN } from '../src/game/learn.js';
+import { TRACKS } from '../src/tracks/index.js';
+import { lineFromOffset, speedProfile } from '../src/track/racingLine.js';
 import { Coach } from '../src/game/coach.js';
 
 // Minimal localStorage for node.
@@ -16,8 +18,8 @@ globalThis.localStorage = {
 };
 
 // Drive laps with an AI kart and sample them like the game samples the player.
-function sampleLaps(tier, laps = 2) {
-  const w = new World(medini, {});
+function sampleLaps(tier, laps = 2, def = medini) {
+  const w = new World(def, {});
   const k = w.addKart(KART_SPECS.stage2, { ai: AI_TIERS[tier] });
   w.placeAt(k, w.track.length - 25, 0);
   const out = [];
@@ -51,40 +53,83 @@ describe('learning from driving', () => {
     expect(localStorage.length).toBe(0);
   });
 
-  it('takes sections from laps faster than the computed line, and only those', () => {
-    const { w, laps } = sampleLaps('alien', 1); // the alien tier drives above the model's grip
-    const prof = w.idealProfile(KART_SPECS.stage2);
-    const ref = medini.targets.stage2;
-    const g = buildLearnedGuide(w.track, w.line, prof, laps, ref);
-    expect(g).not.toBeNull();
-    expect(g.windows).toBeGreaterThan(0);
-    expect(g.windows).toBeLessThan(g.total);
-    // The learned line stays on the track.
-    for (let i = 0; i < w.track.n; i++) expect(Math.abs(g.line.offset[i])).toBeLessThanOrEqual(w.track.halfWidth);
-    // A slow lap teaches nothing.
-    const slow = sampleLaps('rookie', 1).laps;
-    expect(buildLearnedGuide(w.track, w.line, prof, slow, ref)).toBeNull();
-  }, 60000);
+  it('never makes the guide slower, on any track', () => {
+    for (const def of TRACKS) {
+      const { w, laps } = sampleLaps('alien', 1, def);
+      const base = w.idealProfile(KART_SPECS.stage2);
+      const g = buildLearnedGuide(w.track, w.line, KART_SPECS.stage2, laps);
+      if (!g) continue;
+      expect(g.profile.lapTime).toBeLessThan(base.lapTime);
+      const edge = Math.max(w.track.halfWidth - 0.75, ...w.line.offset.map(Math.abs)); // no wider than the computed line
+      for (let i = 0; i < w.track.n; i++) expect(Math.abs(g.line.offset[i])).toBeLessThanOrEqual(edge + 1e-9);
+    }
+  });
+
+  it('learns a better line when a lap shows one', () => {
+    const { w, laps } = sampleLaps('pro', 1);
+    // Start from a poor guide (the centreline): a driven lap must improve it.
+    const poor = lineFromOffset(w.track, new Float64Array(w.track.n));
+    const t0 = speedProfile(poor, KART_SPECS.stage2).lapTime;
+    const g = buildLearnedGuide(w.track, poor, KART_SPECS.stage2, laps);
+    expect(g.profile.lapTime).toBeLessThan(t0 - 0.5);
+  });
 });
 
 describe('driving coach', () => {
-  it('calls for braking when too fast for the next corner and for throttle on a straight', () => {
-    const w = new World(medini, {});
-    const k = w.addKart(KART_SPECS.stage2, {});
-    const prof = w.idealProfile(KART_SPECS.stage2);
+  // A driver who steers like the AI but drives flat out and brakes only when told to.
+  function obedient(def, id) {
+    const spec = KART_SPECS[id], w = new World(def, {}), k = w.addKart(spec, { ai: AI_TIERS.pro });
+    w.placeAt(k, w.track.length - 25, 0);
+    const prof = w.idealProfile(spec), c = new Coach(), set = k.setInputs.bind(k);
+    let told = -1, brake = 0, off = 0, frames = 0, t = 0;
+    k.setInputs = (_t, _b, steer, rev) => set(brake ? 0 : 1, brake, steer, rev);
+    for (let n = 0; t < 100; t += PHYS_DT, n++) {
+      w.step();
+      if (n % 4 || !k.state.started) continue;
+      const cue = c.update(PHYS_DT * 4, w.track, w.line, prof, k);
+      if (c.changed && (cue.kind === 'brake' || cue.kind === 'lift')) told = t;
+      if (told >= 0 && t - told > 0.2) brake = 1;
+      // Off the brakes once the speed suits the corner being approached.
+      if (brake && c._need(w.track, prof, k.state.proj.i, Math.max(0, k.u), 0).need < 2) { brake = 0; told = -1; }
+      frames++; if (Math.abs(k.state.proj.d) > w.track.halfWidth) off++;
+    }
+    return { off: off / frames, laps: k.state.lapTimes.map((l) => l.time) };
+  }
+
+  it('gets a driver round who brakes only on its cues', () => {
+    for (const def of TRACKS) {
+      const r = obedient(def, 'stage2');
+      console.log(def.id, 'obedient', r.off.toFixed(3), r.laps.map((x) => x.toFixed(1)).join());
+      expect(r.laps.length).toBeGreaterThan(0);
+      expect(r.off).toBeLessThan(0.05);
+      expect(r.laps[0]).toBeLessThan(def.targets.stage2 * 1.12);
+    }
+  });
+
+  it('never asks to slow down on a straight, even above top speed, and beeps once', () => {
+    const w = new World(medini, {}), k = w.addKart(KART_SPECS.stage2, {});
+    const prof = w.idealProfile(KART_SPECS.stage2), tr = w.track;
+    let i = 0; while (![...Array(170).keys()].every((j) => prof.vCorner[(i + j) % tr.n] > prof.vTop * 1.3)) i++;
+    w.placeAt(k, tr.s[i], w.line.offset[i]);
+    k.u = prof.vTop * 1.12; k.throttle = 1; k.brake = 0;
     const c = new Coach();
-    // Find the first braking zone and put the kart just before it, far too fast.
-    let i = 0; while (!prof.braking[i]) i++;
-    w.placeAt(k, w.track.s[i] + 2, w.line.offset[i]);
-    k.u = prof.v[i] * 1.4; k.throttle = 1; k.brake = 0;
-    w.step();
-    expect(c.update(0.5, w.track, w.line, prof, k)?.kind).toBe('brake');
-    // Slow on the line at the start of a straight, off the throttle.
-    const c2 = new Coach();
-    let j = i; while (prof.v[j] < prof.vTop * 0.85 || prof.braking[j]) j = (j + 1) % w.track.n;
-    w.placeAt(k, w.track.s[j], w.line.offset[j]);
-    k.u = prof.v[j] * 0.5; k.throttle = 0; k.brake = 0;
-    w.step();
-    expect(c2.update(0.5, w.track, w.line, prof, k)?.kind).toBe('go');
+    for (let f = 0; f < 120; f++) expect(c.update(1 / 60, tr, w.line, prof, k)).toBeNull();
+    // Far too fast into a braking zone: one change, not one per frame.
+    let b = 0; while (!prof.braking[b]) b++;
+    w.placeAt(k, tr.s[b], w.line.offset[b]); k.u = prof.v[b] * 1.3; k.throttle = 1;
+    const c2 = new Coach(); let changes = 0, first = null;
+    for (let f = 0; f < 40; f++) { const q = c2.update(1 / 60, tr, w.line, prof, k); first ??= q; if (c2.changed) changes++; }
+    expect(first.kind).toBe('brake');
+    expect(changes).toBe(1);
+  });
+
+  it('stays calm over a real lap', () => {
+    for (const def of TRACKS) {
+      const spec = KART_SPECS.stage2, w = new World(def, {}), k = w.addKart(spec, { ai: AI_TIERS.pro });
+      w.placeAt(k, w.track.length - 25, 0);
+      const prof = w.idealProfile(spec), c = new Coach(); let cues = 0, n = 0;
+      for (let t = 0; t < 60; t += PHYS_DT) { w.step(); if (n++ % 4 === 0) { c.update(PHYS_DT * 4, w.track, w.line, prof, k); if (c.changed) cues++; } }
+      expect(cues).toBeLessThan(36);
+    }
   });
 });

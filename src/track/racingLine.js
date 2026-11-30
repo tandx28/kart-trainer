@@ -110,8 +110,10 @@ export function speedProfile(line, spec, opts = {}) {
   const m = spec.mass;
   const power = spec.hp * 745.7 * 0.95;
   const v = new Float64Array(n);
+  const vCorner = new Float64Array(n); // what grip alone allows (not capped by top speed)
   for (let i = 0; i < n; i++) {
     const k = Math.abs(line.curv[i]);
+    vCorner[i] = k > 1e-5 ? Math.sqrt((mu * G) / k) : 1e3;
     v[i] = Math.min(vTop, k > 1e-5 ? Math.sqrt((mu * G) / k) : vTop);
   }
   const accel = (vi, i) => {
@@ -152,7 +154,7 @@ export function speedProfile(line, spec, opts = {}) {
     const dv = (v[j] * v[j] - v[i] * v[i]) / (2 * Math.max(1e-6, line.segLen[i]));
     braking[i] = dv < -3 ? 1 : 0;
   }
-  return { v, lapTime: t, braking, vTop, decel: decel(vTop * 0.6, 0) };
+  return { v, vCorner, lapTime: t, braking, vTop, decel: decel(vTop * 0.6, 0) };
 }
 
 // Classify speed into the circuit map's three zones.
