@@ -1,5 +1,7 @@
 #include "KTSimActor.h"
 
+#include <algorithm>
+
 #include "Camera/CameraComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"

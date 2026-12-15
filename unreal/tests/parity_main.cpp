@@ -1,6 +1,7 @@
 // Runs the scenarios written by tools/parity.mjs through the C++ simulation core and prints
 // the same trace format as the JavaScript run, so the two can be compared.
 //   parity <shared-dir> <scenarios.json>  >  trace.json
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
