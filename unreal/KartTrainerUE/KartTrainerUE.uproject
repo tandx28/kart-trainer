@@ -1,0 +1,13 @@
+{
+	"FileVersion": 3,
+	"Category": "",
+	"Description": "Kart Trainer: desktop version. Same simulation as the web game (see ../../README.md).",
+	"Modules": [
+		{ "Name": "KartCore", "Type": "Runtime", "LoadingPhase": "Default" },
+		{ "Name": "KartTrainerUE", "Type": "Runtime", "LoadingPhase": "Default", "AdditionalDependencies": [ "Engine", "ProceduralMeshComponent" ] }
+	],
+	"Plugins": [
+		{ "Name": "ProceduralMeshComponent", "Enabled": true },
+		{ "Name": "Interchange", "Enabled": true }
+	]
+}

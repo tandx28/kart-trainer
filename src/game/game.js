@@ -5,6 +5,7 @@ import { AIDriver } from '../ai/aiDriver.js';
 import { KART_SPECS, kartFor, powerText } from '../physics/kartSpecs.js';
 import { TRACKS, TRACK_BY_ID } from '../tracks/index.js';
 import { GameRenderer } from '../render/renderer.js';
+import { loadBlenderBodies } from '../render/kartMesh.js';
 import { Input } from '../input/input.js';
 import { AudioEngine } from '../audio/audio.js';
 import { Menu, el, button, cycler, slider } from '../ui/menu.js';
@@ -69,6 +70,8 @@ export class Game {
     // Warm every shader (day and night) while the splash screen is up, so the first
     // Day/Night switch and the first session don't stall.
     this.gfx.precompile();
+    // Blender-modelled body panels: karts built after they load use them.
+    loadBlenderBodies(new URL('./models/kart-bodies.glb', document.baseURI).href).then((n) => { if (n && this.preview) { const id = this.preview.track.def.id; this.preview = null; this._loadPreview(id); } });
     this._splash();
     requestAnimationFrame((t) => this._frame(t));
   }

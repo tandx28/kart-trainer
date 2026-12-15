@@ -9,3 +9,10 @@ reference/*.wav
 .claude/
 pitch/
 reference/*.mp3
+unreal/tests/build/
+unreal/KartTrainerUE/Content/Shared/
+unreal/KartTrainerUE/Binaries/
+unreal/KartTrainerUE/Intermediate/
+unreal/KartTrainerUE/Saved/
+unreal/KartTrainerUE/DerivedDataCache/
+unreal/KartTrainerUE/*.xcworkspace

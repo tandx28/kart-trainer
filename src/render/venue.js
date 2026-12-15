@@ -135,9 +135,10 @@ export function buildVenue(track, night, opts = {}) {
     crowd.add({ ...p, x: w.x, z: w.z, y: p.y || 0, yaw: (p.yaw || 0) + paddock.rotation.y, path });
   }
   paddock.updateMatrixWorld(true);
-  track.obstacles = paddock.userData.obstacles.map((o) => {
-    const v = paddock.localToWorld(new THREE.Vector3(o.x, 0, o.z));
-    return { x: v.x, z: v.z, r: o.r };
+  // Physics uses the track model's own copy of these (track.obstacles); check they agree.
+  if (import.meta.env?.DEV) paddock.userData.obstacles.forEach((o, k) => {
+    const v = paddock.localToWorld(new THREE.Vector3(o.x, 0, o.z)), q = track.obstacles[k];
+    if (!q || Math.hypot(q.x - v.x, q.z - v.z) > 1e-6) console.error('paddock obstacles out of step with trackModel', k);
   });
   if (track.pit) g.add(buildPitRamps(track));
   const gantry = buildGantry(night, hw);

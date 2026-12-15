@@ -393,6 +393,24 @@ export class TrackModel {
     return (this._pit = p);
   }
 
+  // Solid paddock furniture (parked karts, booth, racks): circles in world coordinates.
+  // The paddock sits beside the pit lane, 88 m before the line; venue.js draws it from the
+  // same layout, and physics collides with these, in the browser, in tests and in Unreal.
+  get obstacles() {
+    if (this._obstacles !== undefined) return this._obstacles;
+    const pit = this.pit;
+    if (!pit) return (this._obstacles = []);
+    const L = 46, local = [
+      ...Array.from({ length: 8 }, (_, k) => ({ x: -L / 2 + 3 + k * 4.2, z: 9.2, r: 1.0 })),
+      { x: 7, z: 1.2, r: 1.3 }, { x: -18, z: 14.7, r: 1.4 }, { x: 21, z: 13.5, r: 1.0 }, { x: 20, z: 14.6, r: 0.9 },
+    ];
+    const out = pit.out, p = this.pointAt(-88, out * (this.halfWidth + pit.clr0 + 1.4));
+    const ry = -p.heading + (out < 0 ? Math.PI : 0), c = Math.cos(ry), s = Math.sin(ry);
+    // Same as a three.js Object3D at p with rotation.y = ry: x' = x c + z s, z' = -x s + z c.
+    return (this._obstacles = local.map((o) => ({ x: p.x + o.x * c + o.z * s, z: p.z - o.x * s + o.z * c, r: o.r })));
+  }
+  set obstacles(v) { this._obstacles = v; }
+
   // Signed distance along the lap from the start line, wrapped to (-L/2, L/2].
   relS(s) { let r = this.wrapS(s); if (r > this.length / 2) r -= this.length; return r; }
 

@@ -11,6 +11,28 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { numberPlate, liveryTexture, checkerPlate, kartTyre } from './textures.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+// Body panels modelled in Blender (tools/blender/build_karts.py) from the same kart specs:
+// smooth nose, side pods and rear panel per kart class. Loaded once; until (or unless) they
+// arrive, the hand-built panels below are used.
+const BLENDER = new Map();
+export function loadBlenderBodies(url) {
+  return new GLTFLoader().loadAsync(url).then((gltf) => {
+    gltf.scene.updateMatrixWorld(true);
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const [id, part] = o.name.split('__');
+      if (!part) return;
+      const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+      if (!BLENDER.has(id)) BLENDER.set(id, {});
+      BLENDER.get(id)[part] = g;
+    });
+    return BLENDER.size;
+  }).catch(() => 0);
+}
+export const hasBlenderBodies = () => BLENDER.size > 0;
+
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const UPV = V(0, 1, 0);
@@ -335,27 +357,41 @@ function extrudeProfile(pts, depth, bevel, holes = []) {
 }
 
 // Open racing-kart bodywork: low side pods, rear bumper, front bumper hoop. No cage.
-function sprintBody(body, { fx, rx, W, hw, bodyMat, mainMat, cage, M }) {
+// A Blender panel as a mesh with the livery mapped on like the hand-built panels.
+function blenderPart(bp, name, material, uvAxes) {
+  const g = bp?.[name];
+  if (!g) return null;
+  const geo = g.clone();
+  if (uvAxes) projectUV(geo, uvAxes[0], uvAxes[1], uvAxes[2]);
+  return new THREE.Mesh(geo, material);
+}
+
+function sprintBody(body, { fx, rx, W, hw, bodyMat, mainMat, cage, M, bp }) {
   const len = fx - rx - 0.36, cx = (fx + rx) / 2;
   for (const s of [-1, 1]) {
     const g = extrudeProfile([[0, 0.02], [len, 0], [len + 0.03, 0.08], [len - 0.06, 0.16], [0.1, 0.2], [0, 0.17]], 0.2, 0.035);
     sculpt(g, (x, y, z) => [x, y - Math.max(0, z * s) * 0.35 * (y > 0.1 ? 1 : 0), z]);
     projectUV(g, 'x', 'y', s < 0);
-    const pod = new THREE.Mesh(g, bodyMat); pod.position.set(cx - len / 2, 0.06, s * (hw - 0.1)); body.add(pod);
+    const bpod = blenderPart(bp, s > 0 ? 'podR' : 'podL', bodyMat, ['x', 'y', s < 0]);
+    if (bpod) body.add(bpod);
+    else { const pod = new THREE.Mesh(g, bodyMat); pod.position.set(cx - len / 2, 0.06, s * (hw - 0.1)); body.add(pod); }
     body.add(rod(V(cx - 0.15, 0.12, s * 0.28), V(cx - 0.15, 0.12, s * (hw - 0.12)), 0.012, cage));
     body.add(rod(V(cx + 0.15, 0.12, s * 0.28), V(cx + 0.15, 0.12, s * (hw - 0.12)), 0.012, cage));
     body.add(rod(V(rx - 0.05, 0.12, s * 0.28), V(rx - 0.3, 0.15, s * 0.3), 0.014, cage));
   }
-  const rear = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.17, W - 0.1, 4, 0.045), mainMat); rear.position.set(rx - 0.3, 0.16, 0); body.add(rear);
+  const brear = blenderPart(bp, 'rear', mainMat);
+  if (brear) body.add(brear);
+  else { const rear = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.17, W - 0.1, 4, 0.045), mainMat); rear.position.set(rx - 0.3, 0.16, 0); body.add(rear); }
   body.add(bentTube([V(fx + 0.1, 0.09, -0.3), V(fx + 0.4, 0.1, -0.34), V(fx + 0.52, 0.1, 0), V(fx + 0.4, 0.1, 0.34), V(fx + 0.1, 0.09, 0.3)], 0.013, cage));
   void M;
 }
 
-export function buildKart(spec, { color = spec.color, number = 1, helmet: helmetColor = 0xffffff, suit = 0x1e2430, livery, driver = true } = {}) {
+export function buildKart(spec, { color = spec.color, number = 1, helmet: helmetColor = 0xffffff, suit = 0x1e2430, livery, driver = true, useBlender = true } = {}) {
   const M = mats();
   const root = new THREE.Group();
   const body = new THREE.Group(); // rolls/pitches with load transfer
   root.add(body);
+  const bp = useBlender ? BLENDER.get(spec.id) : null;
   const twin = spec.seats > 1, open = spec.style === 'sprint', electric = spec.style === 'electric';
   const lv = livery || (spec.color === color ? LIVERIES[spec.id] : null) || { base: 0xf1f3f6, main: color, stripe: 0x222222, accent: 0xffffff };
   const liv = liveryTexture(lv);
@@ -422,7 +458,9 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
     return [x, y + (1 - zn) * 0.03 * (y / 0.16), z * (1 - y * 1.2) * (1 - Math.max(0, x - 0.3) * 0.8)];
   });
   projectUV(fairingGeo, 'x', 'z');
-  const fairing = new THREE.Mesh(fairingGeo, bodyMat); fairing.position.set(fx - 0.02, 0.06, 0); nose.add(fairing);
+  const bnose = blenderPart(bp, 'nose', bodyMat, ['x', 'z']);
+  if (bnose) nose.add(bnose);
+  else { const fairing = new THREE.Mesh(fairingGeo, bodyMat); fairing.position.set(fx - 0.02, 0.06, 0); nose.add(fairing); }
   if (!open) for (const s of [-1, 1]) {
     // Raised corner fins at the outside of the fairing.
     const finGeo = extrudeProfile([[0, 0], [0.24, 0], [0.18, 0.12], [0.02, 0.17]], 0.07, 0.015);
@@ -441,7 +479,7 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
   plate.position.copy(pc); plate.lookAt(pc.clone().add(nrm)); body.add(plate);
 
   // ---- Side pods with rear wheel arches, wrapping into the rear deck ----
-  if (open) sprintBody(body, { fx, rx, W, hw, bodyMat, mainMat, cage, M });
+  if (open) sprintBody(body, { fx, rx, W, hw, bodyMat, mainMat, cage, M, bp });
   else {
   const podLen = fx - rx + 0.15;
   for (const s of [-1, 1]) {
@@ -459,8 +497,9 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
       return [x, yy, z * (1 - Math.max(0, yy - 0.22) * 0.5) * taper + (1 - taper) * -s * 0.04];
     });
     projectUV(podGeo, 'x', 'y', s < 0);
-    const pod = new THREE.Mesh(podGeo, bodyMat);
-    pod.position.set(rx - 0.34, 0.08, s * (hw - 0.02));
+    const bpod = blenderPart(bp, s > 0 ? 'podR' : 'podL', bodyMat, ['x', 'y', s < 0]);
+    const pod = bpod || new THREE.Mesh(podGeo, bodyMat);
+    if (!bpod) pod.position.set(rx - 0.34, 0.08, s * (hw - 0.02)); // Blender panels are already in place
     body.add(pod);
     // Black inner liner above the rear wheel (wheel arch).
     const liner = new THREE.Mesh(new THREE.CylinderGeometry(rR + 0.04, rR + 0.04, 0.24, 24, 1, true, Math.PI * 0.5, Math.PI), M.plastic);
@@ -472,8 +511,9 @@ export function buildKart(spec, { color = spec.color, number = 1, helmet: helmet
   const deckGeo = extrudeProfile([[0, 0], [0.36, 0], [0.36, 0.14], [0.24, 0.22], [0.0, 0.2]], deckW, 0.025);
   const deck = new THREE.Mesh(deckGeo, M.plastic); deck.position.set(rx - 0.31, 0.16, -deckW / 2 + 0.02); body.add(deck);
   // Rear panel in the livery colour across the back.
-  const rearPanel = new THREE.Mesh(new RoundedBoxGeometry(0.025, 0.15, hw * 2 - 0.36, 2, 0.01), mainMat);
-  rearPanel.position.set(rx - 0.405, 0.24, 0); body.add(rearPanel);
+  const brp = blenderPart(bp, 'rear', mainMat);
+  if (brp) body.add(brp);
+  else { const rearPanel = new THREE.Mesh(new RoundedBoxGeometry(0.025, 0.15, hw * 2 - 0.36, 2, 0.01), mainMat); rearPanel.position.set(rx - 0.405, 0.24, 0); body.add(rearPanel); }
   const tankBox = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.1, 0.14, 2, 0.03), M.plastic); tankBox.position.set(rx - 0.2, 0.42, -0.3); body.add(tankBox);
   const tankCap = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.02, 12), M.darkMetal); tankCap.position.set(rx - 0.2, 0.48, -0.3); body.add(tankCap);
   }

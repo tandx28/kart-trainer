@@ -169,6 +169,21 @@ Pair the 8BitDo Ultimate 2 in XInput mode (its default on PC/Mac). Chrome suppor
 - Quality presets cap the pixel ratio. Dynamic resolution holds the display refresh rate.
 - Physics runs at a fixed 240 Hz with interpolated rendering, so motion is smooth at any refresh rate.
 
+## Blender models and the Unreal version
+
+- **Blender:** `tools/blender/build_karts.py` builds every kart's bodywork (nose, side pods, rear
+  panel) from the shared kart specs as smooth subdivided panels. The web game loads them from
+  `public/models/kart-bodies.glb`, and falls back to its hand-built panels if the file is
+  missing. The same script exports complete karts for Unreal (`unreal/KartTrainerUE/Content/Karts`).
+
+  ```bash
+  /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_karts.py
+  ```
+
+- **Unreal Engine 5:** a separate desktop version in `unreal/` that shares the web game's tracks,
+  racing lines, karts, AI and physics. `node tools/parity.mjs` checks, scenario by scenario, that
+  the C++ simulation matches the JavaScript. See [unreal/README.md](unreal/README.md).
+
 ## Development
 
 ```bash
