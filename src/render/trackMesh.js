@@ -72,6 +72,34 @@ function runs(track, pred) {
   return out;
 }
 
+// Blender-baked shading and wear map for this circuit (tools/blender/build_world.py, stage
+// "tracks"), drawn over the ground in world space: R = sky occlusion beside the tyre walls and
+// kerbs, G = rubbered racing line and brake marks, B = dust at the edges and corner exits.
+function applyDetail(mat, detail, kind) {
+  if (!detail) return;
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh, r) => {
+    prev.call(mat, sh, r);
+    sh.uniforms.detailMap = { value: detail.texture };
+    sh.uniforms.detailRect = { value: new THREE.Vector3(detail.rect.minX, detail.rect.minZ, detail.rect.size) };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vDetailXZ;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDetailXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    const surface = kind === 'asphalt'
+      ? 'diffuseColor.rgb *= 1.0 - kDet.g * 0.85; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.28, 0.22), kDet.b * 0.3);'
+      : 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.43, 0.37, 0.27), kDet.b * 0.65);';
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D detailMap; uniform vec3 detailRect; varying vec2 vDetailXZ;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec3 kDet = texture2D(detailMap, vec2((vDetailXZ.x - detailRect.x) / detailRect.z, 1.0 - (vDetailXZ.y - detailRect.y) / detailRect.z)).rgb;
+        diffuseColor.rgb *= mix(1.0, kDet.r, 0.85);
+        ${surface}`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + (kind === 'asphalt' ? 'roughnessFactor *= 1.0 - kDet.g * 0.22;' : ''));
+  };
+  const key = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => key() + '|detail-' + kind;
+}
+
 export function buildCircuit(track, opts = {}) {
   const group = new THREE.Group();
   group.name = 'circuit';
@@ -100,6 +128,7 @@ export function buildCircuit(track, opts = {}) {
         diffuseColor *= texelColor;
       #endif`);
   };
+  applyDetail(groundMat, opts.detail, 'ground');
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -112,6 +141,7 @@ export function buildCircuit(track, opts = {}) {
     ribbon(track, (i) => -hw - Math.min(2.2, track.clearL[i]), (i) => hw + Math.min(2.2, track.clearR[i]), 0.008, { uFn: (d) => d / 5, vScale: 5 }),
     vergeMat,
   );
+  applyDetail(vergeMat, opts.detail, 'ground');
   verge.receiveShadow = true;
   group.add(verge);
 
@@ -123,6 +153,7 @@ export function buildCircuit(track, opts = {}) {
     map: aTex.map, normalMap: aTex.normalMap, roughnessMap: aTex.roughnessMap, roughness: 1, metalness: 0,
     normalScale: new THREE.Vector2(0.6, 0.6), vertexColors: true,
   });
+  applyDetail(asphaltMat, opts.detail, 'asphalt');
   const road = new THREE.Mesh(ribbon(track, () => -hw - 0.35, () => hw + 0.35, 0.02, { uFn: (d) => (d + hw) / 3.5, vScale: 3.5, colorFn: patch }), asphaltMat);
   road.receiveShadow = true;
   road.name = 'asphalt';
@@ -137,7 +168,7 @@ export function buildCircuit(track, opts = {}) {
   }
 
   // Rubbered-in racing line (dark, slightly glossier strip).
-  if (opts.line) {
+  if (opts.line && !opts.detail) { // the baked map already has the rubbered line
     const rubMat = new THREE.MeshStandardMaterial({ color: 0x000000, transparent: true, opacity: 0.32, roughness: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
     const L = opts.line;
     const rub = new THREE.Mesh(ribbon(track, (i) => L.offset[i] - 0.75, (i) => L.offset[i] + 0.75, 0.022), rubMat);
@@ -312,7 +343,7 @@ export function buildCircuit(track, opts = {}) {
   }
 
   // --- Palms and shrubs away from the track ---
-  const scen = buildScenery(track, night, opts.seed ?? 1, opts.scenery ?? {});
+  const scen = buildScenery(track, night, opts.seed ?? 1, opts.scenery ?? {}, opts.trees);
   group.add(scen);
 
   return { group, night, barrier, crowd };
@@ -336,7 +367,7 @@ function tyreStackGeometry() {
   return merged;
 }
 
-function buildScenery(track, night, seed, cfg) {
+function buildScenery(track, night, seed, cfg, trees = null) {
   const g = new THREE.Group();
   let s = seed * 9973;
   const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -368,9 +399,30 @@ function buildScenery(track, night, seed, cfg) {
     if (!far(x, z, 16)) continue;
     palms.push({ x, z, h: 6 + r() * 6, lean: (r() - 0.5) * 0.25, rot: r() * 6.28 });
   }
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
+  if (trees) {
+    // Palms and shrubs modelled in Blender (tools/blender/build_world.py, stage "trees").
+    const inst = (part, list) => {
+      const im = new THREE.InstancedMesh(part.geometry, part.material, Math.max(1, list.length));
+      list.forEach((p, k) => { e.set(p.lean, p.rot, p.lean * 0.5); q.setFromEuler(e); sc.setScalar(p.s); v.set(p.x, 0, p.z); m.compose(v, q, sc); im.setMatrixAt(k, m); });
+      im.count = list.length; im.castShadow = true; im.receiveShadow = true;
+      g.add(im);
+    };
+    const A = [], Bv = [];
+    palms.forEach((p) => (r() < 0.6 ? A : Bv).push({ ...p, lean: p.lean * 0.4 }));
+    for (const p of A) p.s = p.h / 9; // model heights: palm A 9 m, palm B 7 m
+    for (const p of Bv) p.s = p.h / 7;
+    inst(trees.palmA.trunk, A); inst(trees.palmA.leaf, A);
+    inst(trees.palmB.trunk, Bv); inst(trees.palmB.leaf, Bv);
+    const shrubs = [];
+    for (let t2 = 0; t2 < 900 && shrubs.length < (cfg.indoor ? 0 : 90); t2++) {
+      const x = minX - pad + r() * (maxX - minX + 2 * pad), z = minZ - pad + r() * (maxZ - minZ + 2 * pad);
+      if (far(x, z, 11)) shrubs.push({ x, z, s: 0.7 + r() * 0.8, lean: 0, rot: r() * 6.28 });
+    }
+    inst(trees.bush.leaf, shrubs);
+  }
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, Math.max(1, palms.length));
   const fronds = new THREE.InstancedMesh(frondGeo, frondMat, Math.max(1, palms.length * 9));
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
   palms.forEach((p, k) => {
     e.set(p.lean, p.rot, p.lean * 0.5); q.setFromEuler(e); sc.set(1, p.h, 1); v.set(p.x, 0, p.z);
     m.compose(v, q, sc); trunks.setMatrixAt(k, m);
@@ -383,7 +435,7 @@ function buildScenery(track, night, seed, cfg) {
   });
   trunks.count = palms.length; fronds.count = palms.length * 9;
   trunks.castShadow = fronds.castShadow = true;
-  g.add(trunks, fronds);
+  if (!trees) g.add(trunks, fronds);
 
   // Distant skyline (Medini / Iskandar towers).
   if (cfg.skyline !== false && !cfg.indoor) {

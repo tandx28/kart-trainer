@@ -10,8 +10,12 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildCircuit } from './trackMesh.js';
 import { buildKart, updateKartVisual } from './kartMesh.js';
+import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
 import { speedZone, brakePoints } from '../track/racingLine.js';
 import * as TX from './textures.js';
+
+// Blender's skies are in physical radiance; these scale them to the game's lights and exposure.
+const SKY_SCALE = { day: { bg: 0.075, env: 0.09 }, night: { bg: 1.0, env: 2.2 } };
 
 export const QUALITY = {
   // maxPR caps the effective device pixel ratio (Retina screens otherwise render 4x pixels).
@@ -118,6 +122,25 @@ export class GameRenderer {
     this.nightDome.visible = false;
     this.scene.add(this.nightDome);
     this._buildEnvMaps();
+    this._loadBlenderSky();
+  }
+
+  // Physically based day and night skies rendered in Blender (tools/blender/build_world.py):
+  // half-float EXR panoramas used as the visible sky and, through PMREM, as the image-based
+  // light. Until they load (or if they fail) the procedural sky above is used.
+  _loadBlenderSky() {
+    const base = new URL('./env/', document.baseURI).href;
+    const exr = (f) => new EXRLoader().loadAsync(base + f);
+    Promise.all([fetch(base + 'sky.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error('sky.json')))), exr('sky-day.exr'), exr('sky-night.exr')]).then(([meta, day, night]) => {
+      for (const t of [day, night]) t.mapping = THREE.EquirectangularReflectionMapping;
+      const pm = new THREE.PMREMGenerator(this.renderer);
+      // Turn the panorama so Blender's sun sits exactly where the game's sun light comes from
+      // (the background is looked up with backgroundRotation applied to the view direction).
+      const yaw = (meta.day.sunUV[0] - 0.5) * 2 * Math.PI - Math.atan2(this.sunDir.z, this.sunDir.x);
+      this.bsky = { meta, day, night, envDay: pm.fromEquirectangular(day).texture, envNight: pm.fromEquirectangular(night).texture, yaw };
+      pm.dispose();
+      this.setNight(this.night);
+    }).catch(() => { /* keep the procedural sky */ });
   }
 
   _buildEnvMaps() {
@@ -155,11 +178,21 @@ export class GameRenderer {
     this.smokeHead = 0;
   }
 
+  // Blender-built world assets (textures, track maps, trees). Circuits built before they
+  // arrived are rebuilt the next time their track is shown.
+  setWorldAssets(a) {
+    this.worldAssets = a;
+    for (const c of this._circuits?.values() || []) if (c !== this.circuit) disposeTree(c.group);
+    this._staleCircuit = this.circuit;
+    this._circuits = new Map();
+  }
+
   setTrack(world) {
     this.trackDef = world.track.def;
     // Circuits are cached per track: rebuilding meshes and textures is the slow part of
     // switching sessions, so keep built circuits and just swap them in and out.
     if (this.circuit) this.scene.remove(this.circuit.group);
+    if (this._staleCircuit) { disposeTree(this._staleCircuit.group); this._staleCircuit = null; }
     this._circuits ||= new Map();
     if (this.overlay) { this.scene.remove(this.overlay); disposeTree(this.overlay); }
     if (this.dynLine) { this.scene.remove(this.dynLine); disposeTree(this.dynLine); this.dynLine = null; }
@@ -167,7 +200,8 @@ export class GameRenderer {
     const tr = world.track;
     this.circuit = this._circuits.get(tr.def.id);
     if (!this.circuit) {
-      this.circuit = buildCircuit(tr, { timeUniform: (this.uTime ||= { value: 0 }), line: world.line, anisotropy: this.maxAniso, trackName: (tr.def.signName || tr.def.name.toUpperCase()), scenery: tr.def.scenery || {}, seed: tr.def.id.length });
+      const wa = this.worldAssets;
+      this.circuit = buildCircuit(tr, { detail: wa?.detail?.[tr.def.id], trees: wa?.trees, timeUniform: (this.uTime ||= { value: 0 }), line: world.line, anisotropy: this.maxAniso, trackName: (tr.def.signName || tr.def.name.toUpperCase()), scenery: tr.def.scenery || {}, seed: tr.def.id.length });
       this._circuits.set(tr.def.id, this.circuit);
     } else if (this._bAnim?.size || this.circuit.barrier.dirty) {
       // Re-stack tyre walls knocked about in the previous session.
@@ -381,10 +415,20 @@ export class GameRenderer {
   setNight(on) {
     this.night = on;
     const s = this.scene;
-    this.sky.visible = !on;
-    this.nightDome.visible = on;
-    s.environment = on ? this.envNight : this.envDay;
+    const B = this.bsky;
+    this.sky.visible = !on && !B;
+    this.nightDome.visible = on && !B;
+    s.environment = B ? (on ? B.envNight : B.envDay) : on ? this.envNight : this.envDay;
     s.environmentIntensity = on ? 0.35 : 0.45;
+    if (B) {
+      // Blender's sky is in physical units: scale it to the game's lighting.
+      const k = on ? SKY_SCALE.night : SKY_SCALE.day;
+      s.background = on ? B.night : B.day;
+      s.backgroundIntensity = k.bg;
+      s.environmentIntensity = k.env;
+      s.backgroundRotation.set(0, B.yaw, 0);
+      s.environmentRotation.set(0, B.yaw, 0);
+    } else s.background = null;
     if (on) {
       // One fog object of one type for day and night: changing the fog type (or swapping
       // material maps) recompiles every shader and froze the game for a moment.
@@ -397,6 +441,11 @@ export class GameRenderer {
       this.sun.color.set(0xfff1dc); this.sun.intensity = 4.2;
       this.hemi.color.set(0xcfe3ff); this.hemi.groundColor.set(0x4c5a32); this.hemi.intensity = 0.45;
       this.renderer.toneMappingExposure = 0.62;
+    }
+    if (B) {
+      // Fog fades distant scenery into the sky's own horizon colour.
+      const h = B.meta[on ? 'night' : 'day'].horizon, k = (on ? SKY_SCALE.night : SKY_SCALE.day).bg;
+      s.fog.color.setRGB(h[0] * k, h[1] * k, h[2] * k);
     }
     if (this.circuit) {
       for (const e of this.circuit.night.emissives) e.mat.emissiveIntensity = on ? e.on : (e.off ?? 0);

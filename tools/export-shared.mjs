@@ -37,6 +37,9 @@ export function buildShared() {
       tr = w.track;
       lines[fam] = { offset: arr(w.line.offset), x: arr(w.line.x), z: arr(w.line.z), curv: arr(w.line.curv), segLen: arr(w.line.segLen) };
     }
+    // Braking zones on the main kart's ideal line: index ranges [from, to] (wear and brake marks).
+    const main = KART_SPECS[def.karts[0]], wm = new World(def, { spec: main }), prof = wm.idealProfile(main), brakeZones = [];
+    for (let i = 0; i < tr.n; i++) if (prof.braking[i] && !prof.braking[(i - 1 + tr.n) % tr.n]) { let j = i; while (prof.braking[j % tr.n] && j - i < tr.n) j++; brakeZones.push([i, j % tr.n]); }
     files[`track-${def.id}.json`] = {
       version: SHARED_VERSION,
       id: def.id, name: def.name, fullName: def.fullName, location: def.location, lengthM: def.lengthM,
@@ -50,6 +53,7 @@ export function buildShared() {
       pit: tr.pit,
       stacks: tr.stacks.map((s) => ({ x: s.x, z: s.z })),
       obstacles: tr.obstacles,
+      mainLine: main.line, brakeZones,
       lines,
     };
   }

@@ -180,6 +180,23 @@ Pair the 8BitDo Ultimate 2 in XInput mode (its default on PC/Mac). Chrome suppor
   /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_karts.py
   ```
 
+- **Blender world:** `tools/blender/build_world.py` builds, all procedurally (no third-party images):
+  - **Sky and atmosphere:** physically based day sky (multiple-scattering atmosphere, sun at the
+    game's sun angle, cumulus cloud layer, horizon haze) and a night sky (stars, moon, city glow,
+    clouds lit from below), as half-float EXR panoramas (`public/env`). Each is used as the visible
+    sky and as the image-based light; fog takes the sky's horizon colour.
+  - **Track surfaces:** seamlessly tiling 1024 px asphalt, grass and sand (colour, normal and
+    roughness maps, `public/textures`).
+  - **Per-track wear and shading maps** (`public/tracks`): shadowing beside the tyre walls and kerbs,
+    the rubbered racing line, brake marks in every braking zone and dust at the edges and corner exits.
+  - **Trees:** two coconut palms with individual leaflets and a tropical shrub (`public/models/trees.glb`).
+
+  ```bash
+  /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/build_world.py
+  ```
+
+  The game loads these after the splash screen and falls back to its built-in versions if a file is missing.
+
 - **Unreal Engine 5:** a separate desktop version in `unreal/` that shares the web game's tracks,
   racing lines, karts, AI and physics. `node tools/parity.mjs` checks, scenario by scenario, that
   the C++ simulation matches the JavaScript. See [unreal/README.md](unreal/README.md).

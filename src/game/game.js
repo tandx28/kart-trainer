@@ -6,6 +6,9 @@ import { KART_SPECS, kartFor, powerText } from '../physics/kartSpecs.js';
 import { TRACKS, TRACK_BY_ID } from '../tracks/index.js';
 import { GameRenderer } from '../render/renderer.js';
 import { loadBlenderBodies } from '../render/kartMesh.js';
+import { loadBlenderTextures } from '../render/textures.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as THREE from 'three';
 import { Input } from '../input/input.js';
 import { AudioEngine } from '../audio/audio.js';
 import { Menu, el, button, cycler, slider } from '../ui/menu.js';
@@ -71,7 +74,12 @@ export class Game {
     // Day/Night switch and the first session don't stall.
     this.gfx.precompile();
     // Blender-modelled body panels: karts built after they load use them.
-    loadBlenderBodies(new URL('./models/kart-bodies.glb', document.baseURI).href).then((n) => { if (n && this.preview) { const id = this.preview.track.def.id; this.preview = null; this._loadPreview(id); } });
+    // Blender assets (kart bodies, textures, track maps, trees): once all have loaded, the
+    // circuit behind the menu is rebuilt with them. Missing files fall back to built-ins.
+    Promise.all([loadBlenderBodies(this._asset('models/kart-bodies.glb')), this._loadWorldAssets()]).then(([bodies, world]) => {
+      if (world) this.gfx.setWorldAssets(world);
+      if ((bodies || world) && this.preview && this.state !== 'playing') { const id = this.preview.track.def.id; this.preview = null; this._loadPreview(id); }
+    });
     this._splash();
     requestAnimationFrame((t) => this._frame(t));
   }
@@ -693,6 +701,35 @@ export class Game {
     for (let i = 0; i < w.track.n; i++) { cx += w.track.x[i]; cz += w.track.z[i]; }
     this.orbit = { center: { x: cx / w.track.n, z: cz / w.track.n }, radius: w.track.length * 0.16, height: w.track.length * 0.07 };
     this.hud.setMap(this.gfx.minimapPath());
+  }
+
+  _asset(p) { return new URL('./' + p, document.baseURI).href; }
+
+  async _loadWorldAssets() {
+    try {
+      const tex = loadBlenderTextures(this._asset('textures/'));
+      const trees = new GLTFLoader().loadAsync(this._asset('models/trees.glb')).then((gl) => {
+        const out = {};
+        gl.scene.traverse((o) => {
+          if (!o.isMesh) return;
+          const [id, part] = o.name.split('__');
+          if (!part) return;
+          o.updateWorldMatrix(true, false);
+          const geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+          const mat = o.material;
+          if (part === 'leaf') mat.side = THREE.DoubleSide;
+          (out[id] ||= {})[part] = { geometry: geo, material: mat };
+        });
+        return out.palmA && out.palmB && out.bush ? out : null;
+      }).catch(() => null);
+      const detail = {};
+      const maps = Promise.all(TRACKS.map((t) => Promise.all([
+        fetch(this._asset(`tracks/${t.id}-detail.json`)).then((r) => (r.ok ? r.json() : null)),
+        new THREE.TextureLoader().loadAsync(this._asset(`tracks/${t.id}-detail.webp`)),
+      ]).then(([rect, texture]) => { if (rect) { texture.colorSpace = THREE.NoColorSpace; detail[t.id] = { rect, texture }; } }).catch(() => {})));
+      const [nTex, tr] = await Promise.all([tex, trees, maps]);
+      return nTex || tr || Object.keys(detail).length ? { trees: tr, detail } : null;
+    } catch { return null; }
   }
 
   // ---------- Loading screen ----------

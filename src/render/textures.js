@@ -66,7 +66,28 @@ function normalFromHeight(h, size, strength) {
 }
 
 const cache = new Map();
+
+// Textures baked in Blender (tools/blender/build_world.py, stage "textures"): 1024 px,
+// seamlessly tiling colour, normal and roughness maps. Once loaded, asphalt(), grass() and
+// dirt() return these instead of the canvas versions below.
+const BAKED = new Map();
+export function loadBlenderTextures(base) {
+  const sets = { asphalt: ['albedo', 'normal', 'rough'], grass: ['albedo', 'normal'], dirt: ['albedo', 'normal'] };
+  const loader = new THREE.ImageLoader();
+  const one = (name, part) => loader.loadAsync(`${base}${name}-${part}.webp`).then((img) => {
+    const t = new THREE.Texture(img);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = part === 'albedo' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+    return t;
+  });
+  return Promise.all(Object.entries(sets).map(([name, parts]) => Promise.all(parts.map((p) => one(name, p))).then((t) => {
+    BAKED.set(name, { map: t[0], normalMap: t[1], ...(t[2] ? { roughnessMap: t[2] } : {}) });
+  }))).then(() => BAKED.size).catch(() => 0);
+}
 function memo(key, fn) {
+  if (BAKED.has(key)) return BAKED.get(key);
   if (!cache.has(key)) cache.set(key, fn());
   return cache.get(key);
 }
