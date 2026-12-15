@@ -56,13 +56,27 @@ export function buildShared() {
   return files;
 }
 
+// Same data? Numbers may differ in the last bits: different JavaScript engines (Node 22 vs
+// 24, Chrome vs Safari) round the geometry maths slightly differently.
+export function sameData(a, b, path = '') {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)) ? null : `${path}: ${a} vs ${b}`;
+  if (Array.isArray(a) !== Array.isArray(b) || typeof a !== typeof b) return `${path}: type differs`;
+  if (a && typeof a === 'object') {
+    const ka = Object.keys(a), kb = Object.keys(b);
+    if (ka.length !== kb.length) return `${path}: keys differ`;
+    for (const k of ka) { const r = sameData(a[k], b[k], `${path}.${k}`); if (r) return r; }
+    return null;
+  }
+  return a === b ? null : `${path}: ${a} vs ${b}`;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const files = buildShared(), check = process.argv.includes('--check');
   mkdirSync('shared', { recursive: true });
   let stale = [];
   for (const [name, obj] of Object.entries(files)) {
     const text = JSON.stringify(obj) + '\n', path = `shared/${name}`;
-    if (check) { if (!existsSync(path) || readFileSync(path, 'utf8') !== text) stale.push(name); }
+    if (check) { if (!existsSync(path) || sameData(obj, JSON.parse(readFileSync(path, 'utf8')))) stale.push(name); }
     else writeFileSync(path, text);
   }
   if (check && stale.length) { console.error('shared/ is out of date:', stale.join(', '), '\nRun: node tools/export-shared.mjs'); process.exit(1); }
